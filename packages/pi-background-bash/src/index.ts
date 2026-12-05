@@ -17,7 +17,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Container, Spacer, Text } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
-import { formatPreview, readLogPreview, readLogTail } from "./preview.js";
+import {
+  formatPreview,
+  type LogPreview,
+  readLogPreview,
+  readLogTail,
+  stripFormatting,
+} from "./preview.js";
 import { killRunningCommands, runCommand, type ShellSpec } from "./run.js";
 
 /** Milliseconds a command may take before it is left running in the background. */
@@ -141,7 +147,7 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
               {
                 type: "text",
                 text: live
-                  ? `running for ${seconds(elapsedMs)}\n\n${live}`
+                  ? `running for ${seconds(elapsedMs)}\n\n${stripFormatting(live)}`
                   : `running for ${seconds(elapsedMs)}`,
               },
             ],
@@ -170,7 +176,7 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
 
       if (outcome.status === "aborted") {
         const preview = await readLogPreview(logPath);
-        throw new Error(`Command aborted after ${seconds(elapsedMs)}\n\n${formatPreview(preview)}`);
+        throw new Error(`Command aborted after ${seconds(elapsedMs)}\n\n${modelPreview(preview)}`);
       }
 
       const preview = await readLogPreview(logPath);
@@ -222,7 +228,9 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
 
     container.addChild(new Text(statusLine(details, theme), 0, 0));
 
-    const lines = (details.live ?? details.preview).split("\n").filter((line) => line.length > 0);
+    const lines = (details.live ?? details.preview)
+      .split("\n")
+      .filter((line) => stripFormatting(line).length > 0);
     const visible = options.expanded ? lines : lines.slice(-COLLAPSED_LINES);
     if (lines.length > 0 && !options.expanded && visible.length < lines.length) {
       visible.unshift(
@@ -234,7 +242,7 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
     }
     if (visible.length > 0) {
       container.addChild(new Spacer(1));
-      container.addChild(new Text(theme.fg("toolOutput", visible.join("\n")), 0, 0));
+      container.addChild(new Text(paintOutput(theme, visible.join("\n")), 0, 0));
     }
 
     // The log path is long and wraps; the model already has it in the result text. Show it only
@@ -272,8 +280,8 @@ function completedResult(
     command,
     exit_code: exitCode,
     ...(signal === undefined ? {} : { signal }),
-    head: preview.head,
-    ...(preview.tail === undefined ? {} : { tail: preview.tail }),
+    head: stripFormatting(preview.head),
+    ...(preview.tail === undefined ? {} : { tail: stripFormatting(preview.tail) }),
     truncated: preview.truncated,
     ...(preview.omittedLines === undefined ? {} : { omitted_lines: preview.omittedLines }),
     log_path: logPath,
@@ -283,7 +291,7 @@ function completedResult(
   const status = [
     `exit ${exitCode} in ${seconds(elapsedMs)}${signal === undefined ? "" : ` (${signal})`}`,
     "",
-    formatPreview(preview),
+    modelPreview(preview),
     ...(preview.truncated ? ["", `log: ${logPath}`, `tail: ${tailCommand}`] : []),
   ].join("\n");
   const details: BashDetails = {
@@ -314,8 +322,8 @@ function runningResult(
     status: "running",
     command,
     pgid,
-    head: preview.head,
-    ...(preview.tail === undefined ? {} : { tail: preview.tail }),
+    head: stripFormatting(preview.head),
+    ...(preview.tail === undefined ? {} : { tail: stripFormatting(preview.tail) }),
     truncated: preview.truncated,
     ...(preview.omittedLines === undefined ? {} : { omitted_lines: preview.omittedLines }),
     ...(preview.totalLines === undefined ? {} : { total_lines: preview.totalLines }),
@@ -327,7 +335,7 @@ function runningResult(
   const text = [
     `still running after ${seconds(elapsedMs)} (pgid ${pgid})`,
     "",
-    formatPreview(preview),
+    modelPreview(preview),
     "",
     `log: ${logPath}`,
     `stop: ${stopCommand}`,
@@ -353,6 +361,29 @@ function statusLine(details: BashDetails, theme: Theme): string {
   }
   if (details.exitCode === 0) return `${theme.fg("success", "exit 0")} ${elapsed}`;
   return `${theme.fg("error", `exit ${details.exitCode ?? "?"}`)} ${elapsed}`;
+}
+
+/** SGR reset, as a command that turns color off writes it. */
+const RESET = "\x1b[0m";
+
+/**
+ * The row's color, held around output that carries colors of its own: every line starts colored, and
+ * every reset the output writes is followed by that color again, so the output cannot leave the rest
+ * of the row uncolored.
+ */
+function paintOutput(theme: Theme, text: string): string {
+  const open = theme.getFgAnsi("toolOutput");
+  if (!open) return text;
+  const repaint = `${RESET}${open}`;
+  return text
+    .split("\n")
+    .map((line) => `${repaint}${line.replace(/\x1b\[0?m/g, repaint)}${RESET}`)
+    .join("\n");
+}
+
+/** The log as the model reads it: head, the marker for what was left out, then the tail, unformatted. */
+function modelPreview(preview: LogPreview): string {
+  return stripFormatting(formatPreview(preview));
 }
 
 /** The command that stops a whole process group, as the shell of this platform spells it. */

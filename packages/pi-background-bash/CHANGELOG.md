@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Output that carries color no longer shows the escape sequences themselves. The row renders the colors the command wrote, and the row's own color comes back after each of the output's resets, so a colored `git diff` reads as a colored diff; the model's copy of the same output is plain text. Cursor moves, erases, window titles and hyperlinks are dropped rather than shown.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added

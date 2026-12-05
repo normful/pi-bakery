@@ -1,8 +1,10 @@
 /**
- * Cuts a bash log into the first and last lines the model sees, and reports what was left out.
+ * Cuts a bash log into the first and last lines the caller sees — without formatting for the model,
+ * with the output's own color for the row — and reports what was left out.
  */
 
 import { open, stat } from "node:fs/promises";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
 /** Lines kept at the start and at the end of a truncated preview. */
 const PREVIEW_LINES = 400;
@@ -51,8 +53,8 @@ export async function readLogTail(logPath: string, count: number): Promise<strin
     const buffer = Buffer.alloc(size - start);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
     let text = sanitize(buffer.subarray(0, bytesRead).toString("utf8"));
-    // A read that starts inside the file starts inside a line; that line is not the real one.
-    if (start > 0) text = text.slice(text.indexOf("\n") + 1);
+    // A read that starts inside the file starts inside a line, and possibly inside a sequence.
+    if (start > 0) text = afterFirstLine(text);
     return splitLines(text).slice(-count).join("\n");
   } finally {
     await handle.close();
@@ -151,20 +153,69 @@ function fitTail(lines: string[], maxLines: number, maxBytes: number): FittedLin
 }
 
 function cutStart(line: string, maxBytes: number): string {
-  return trimBrokenUtf8(Buffer.from(line).subarray(0, maxBytes).toString("utf8"));
+  let cut = 0;
+  for (const point of cutPoints(line)) {
+    if (point.bytes > maxBytes) break;
+    cut = point.index;
+  }
+  return line.slice(0, cut);
 }
 
 function cutEnd(line: string, maxBytes: number): string {
-  return trimBrokenUtf8(
-    Buffer.from(line)
-      .subarray(Buffer.byteLength(line) - maxBytes)
-      .toString("utf8"),
-  );
+  const points = cutPoints(line);
+  const total = points[points.length - 1]?.bytes ?? 0;
+  for (const point of points) {
+    if (total - point.bytes <= maxBytes) return line.slice(point.index);
+  }
+  return line;
 }
 
-/** Drops the replacement characters left where a byte cut landed inside a multi-byte character. */
-function trimBrokenUtf8(text: string): string {
-  return text.replace(/^\uFFFD+/, "").replace(/\uFFFD+$/, "");
+/** A cut offset into one line, with the bytes before it. */
+interface CutPoint {
+  index: number;
+  bytes: number;
+}
+
+/**
+ * The offsets of `line` where a cut leaves whole escape sequences and whole characters on both
+ * sides, so a cut never leaves half a sequence or half a character behind.
+ */
+function cutPoints(line: string): CutPoint[] {
+  const points: CutPoint[] = [{ index: 0, bytes: 0 }];
+  let index = 0;
+  let bytes = 0;
+  while (index < line.length) {
+    const step = unitLength(line, index);
+    bytes += unitBytes(line, index, step);
+    index += step;
+    points.push({ index, bytes });
+  }
+  return points;
+}
+
+/** The length of the escape sequence or character at `index`: one whole unit of a line. */
+function unitLength(line: string, index: number): number {
+  const escape = escapeAt(line, index);
+  if (escape !== undefined) return escape.length;
+  return (line.codePointAt(index) ?? 0) > 0xffff ? 2 : 1;
+}
+
+/** The UTF-8 bytes of the `step`-long unit at `index`, counted without reading the text. */
+function unitBytes(line: string, index: number, step: number): number {
+  const code = line.charCodeAt(index);
+  if (step === 1) return code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+  // An escape sequence is ASCII, and a step of two over a wide character is a surrogate pair.
+  return code === 0x1b ? step : 4;
+}
+
+/**
+ * What follows the first newline of a read that began inside a line. A read of one long line has no
+ * newline to cut at, so the remains of the color sequence it started in are dropped instead.
+ */
+function afterFirstLine(text: string): string {
+  const newline = text.indexOf("\n");
+  if (newline !== -1) return text.slice(newline + 1);
+  return text.replace(/^[0-9;:]*m/, "");
 }
 
 function splitLines(text: string): string[] {
@@ -175,11 +226,78 @@ function splitLines(text: string): string[] {
 }
 
 /**
+ * Drops the terminal control that would corrupt the row or read as junk, keeping color and style
+ * (SGR) sequences so the row can show the output in the colors it wrote. Every other escape —
+ * cursor moves, erases, window titles, hyperlinks — goes with the text it would have styled. An
+ * escape the log cut short goes with the rest of its line, which is where the sequence would have
+ * ended.
+ */
+function sanitize(text: string): string {
+  if (!text.includes("\x1b")) return dropControl(text);
+  let kept = "";
+  let plain = 0;
+  let index = 0;
+  while (index < text.length) {
+    if (text.charCodeAt(index) !== 0x1b) {
+      index++;
+      continue;
+    }
+    kept += dropControl(text.slice(plain, index));
+    const escape = escapeAt(text, index);
+    if (escape === undefined) {
+      const newline = text.indexOf("\n", index);
+      index = newline === -1 ? text.length : newline;
+    } else {
+      if (escape.sgr) kept += text.slice(index, index + escape.length);
+      index += escape.length;
+    }
+    plain = index;
+  }
+  return kept + dropControl(text.slice(plain));
+}
+
+/**
  * Drops control characters that break terminals and string-width, keeping tab, newline and carriage
  * return. Same set as pi's own shell output sanitizer.
  */
-function sanitize(text: string): string {
+function dropControl(text: string): string {
   return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]/g, "");
+}
+
+/**
+ * The escape sequence starting at `index` and its length, and whether it is a color or style (SGR)
+ * sequence. Undefined when no whole sequence starts there.
+ */
+function escapeAt(text: string, index: number): { length: number; sgr: boolean } | undefined {
+  if (text.charCodeAt(index) !== 0x1b) return undefined;
+  const kind = text[index + 1];
+  // CSI: parameter bytes, then one final byte. Only `m` colors or styles anything.
+  if (kind === "[") {
+    for (let i = index + 2; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code >= 0x40 && code <= 0x7e) return { length: i + 1 - index, sgr: code === 0x6d };
+      if (code < 0x20 || code > 0x3f) return undefined;
+    }
+    return undefined;
+  }
+  // OSC, APC, PM and DCS: text up to a BEL or a string terminator. Never styled, so never kept.
+  if (kind === "]" || kind === "_" || kind === "^" || kind === "P") {
+    for (let i = index + 2; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code === 0x0a) return undefined;
+      if (code === 0x07) return { length: i + 1 - index, sgr: false };
+      if (code === 0x1b && text[i + 1] === "\\") return { length: i + 2 - index, sgr: false };
+    }
+    return undefined;
+  }
+  // Any other escape: intermediate bytes, then one final byte, as in a character set designation.
+  for (let i = index + 1; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x20 && code <= 0x2f) continue;
+    if (code >= 0x30 && code <= 0x7e) return { length: i + 1 - index, sgr: false };
+    return undefined;
+  }
+  return undefined;
 }
 
 async function fileSize(logPath: string): Promise<number> {
@@ -199,7 +317,15 @@ async function readText(logPath: string): Promise<string> {
   }
 }
 
-/** The preview as the model reads it: head, a marker for what was left out, then the tail. */
+/** The text without the formatting the row shows in color, as the model reads it. */
+export function stripFormatting(text: string): string {
+  return stripTerminalSequences(text);
+}
+
+/**
+ * The preview as the row shows it: head, a marker for what was left out, then the tail, in the
+ * colors the command wrote. Strip it with {@link stripFormatting} before handing it to the model.
+ */
 export function formatPreview(preview: LogPreview): string {
   if (!preview.truncated) return preview.head || "(no output)";
   const omitted =
