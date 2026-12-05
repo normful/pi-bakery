@@ -106,6 +106,8 @@ Removes Pi's inlined skill list and asks a classifier model which skill the turn
 
 A `bash` tool that turns a slow command into a background job instead of a wait: a command still running at the deadline keeps running, and the call answers with its process-group id, log path, and the commands to follow and stop it.
 
+[![pi-background-bash screenshot](./screenshots/background-bash.png)](https://github.com/normful/pi-bakery/tree/main/packages/pi-background-bash)
+
 ## Contributors
 
 Thanks to everyone who has contributed to pi-bakery.
