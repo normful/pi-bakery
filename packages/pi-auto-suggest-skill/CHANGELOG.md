@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-05
+
 ### Fixed
 
 - A turn started by `pi.sendMessage(..., { triggerTurn: true })` is routed like a typed prompt, using that message's text. Pi 1.2.0 fires `before_agent_start` for those runs with a `message` and no `prompt`, and every one of them was treated as trivial: the roster was removed and no recommendation arrived. Hosts older than 1.2.0, whose event carries no `messageType`, still route on `prompt`.
@@ -50,4 +52,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   recorded in between.
 
 [Unreleased]: https://github.com/normful/pi-bakery/commits/main/packages/pi-auto-suggest-skill
+[1.1.0]: https://www.npmjs.com/package/@normful/pi-auto-suggest-skill/v/1.1.0
 [1.0.0]: https://www.npmjs.com/package/@normful/pi-auto-suggest-skill/v/1.0.0
