@@ -1,0 +1,56 @@
+version = 1
+[defaults]
+size = "100x30"
+timeout = "180s"
+output_dir = ".."
+formats = ["png"]
+scale = 2
+fallback_fonts = [
+  "/Users/norman/Library/Fonts/HackNerdFontMono-Regular.ttf",
+  "/Users/norman/Library/Fonts/HackNerdFontMono-Bold.ttf",
+  "/System/Library/Fonts/Apple Symbols.ttf",
+]
+[[scene]]
+name = "background-bash"
+# No --no-extensions here: the machine's provider extensions resolve the model, and this
+# scene needs one call. pi-background-bash is not installed globally, so -e loads it.
+# The program is absolute: a relative one resolves against this file's directory, not
+# against `cwd` (parrot.toml's relative path fails the same way).
+command = [
+  "/Users/norman/code/pi-bakery/node_modules/.bin/pi",
+  "-e",
+  "packages/pi-background-bash/src/index.ts",
+  "--offline",
+  "--no-context-files",
+  "--tui-mode",
+  "fullscreen",
+  "--thinking",
+  "off",
+  "--session-dir",
+  "/tmp/shots/background-bash/sessions",
+  "--system-prompt",
+  "You are a concise coding assistant.",
+]
+cwd = "../.."
+env = { TERM = "xterm-256color", COLORTERM = "truecolor", LANG = "en_US.UTF-8" }
+[[scene.step]]
+wait_text = "pi-bakery"
+timeout = "60s"
+[[scene.step]]
+wait_stable = "3s"
+[[scene.step]]
+type = "Use the bash tool, with async_after_ms 2000, to run `echo starting the backup; sleep 600`."
+[[scene.step]]
+key = "enter"
+[[scene.step]]
+wait_text = "still running"
+timeout = "120s"
+[[scene.step]]
+wait_stable = "2s"
+[[scene.step]]
+shot = "background-bash"
+# Only the tool row: the transcript above it is the model's reasoning, which varies in
+# length, and the reply below repeats the stop command the row already shows.
+crop = { x = 0, y = 7, width = 100, height = 9 }
+[[scene.step]]
+key = "ctrl-c"
