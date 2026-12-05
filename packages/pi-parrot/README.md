@@ -18,7 +18,7 @@ pi install npm:@normful/pi-parrot
 /parrot
 ```
 
-Additionally, you can launch it a keyboard shortcut (see `shortcut` configuration below).
+Additionally, you can launch it with a keyboard shortcut (see the `shortcut` configuration below).
 
 ## Configuration
 

@@ -27,9 +27,22 @@ import extension, {
 } from "../src/index.js";
 import { killProcessGroup } from "../src/run.js";
 
-/** Fake theme whose `fg` and `bold` are identity, so the rendered text stays assertable. */
+/** SGR reset, as a command that turns color off writes it. */
+const RESET = "\x1b[0m";
+/** The tool-output color a painting theme opens. */
+const TOOL_OPEN = "\x1b[36m";
+
+/** Fake theme whose `fg` and `bold` are identity and that opens no color, so text stays assertable. */
 const theme = {
   fg: (_color: string, text: string) => text,
+  getFgAnsi: () => "",
+  bold: (text: string) => text,
+} as unknown as Theme;
+
+/** Fake theme that opens a color for the row, so a test can see it re-applied after a reset. */
+const coloredTheme = {
+  fg: (_color: string, text: string) => text,
+  getFgAnsi: () => TOOL_OPEN,
   bold: (text: string) => text,
 } as unknown as Theme;
 
@@ -310,6 +323,68 @@ describe.skipIf(process.platform === "win32")("execute", () => {
     expect(textOf(result)).toContain("log:");
   });
 
+  it("keeps the colors of a command out of the model text and in the row", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "printf '\\033[31mred\\033[m plain\\n'", description: "colored" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "colored" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(result.structuredContent).toMatchObject({ head: "red plain" });
+    expect(textOf(result)).not.toContain("\x1b");
+    expect((result.details as BashDetails).preview).toBe("\x1b[31mred\x1b[m plain");
+  });
+
+  it("keeps the carriage returns in the model text and out of the row", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "printf '10%%\\r50%%\\r100%%\\n'", description: "progress" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "progress" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(result.structuredContent).toMatchObject({ head: "10%\r50%\r100%" });
+    const row = renderLines(
+      bashTool.renderResult?.(
+        { content: result.content, details: result.details as never },
+        { expanded: false, isPartial: false },
+        theme,
+        renderContext(),
+      ),
+    );
+    expect(row).toContain("100%");
+    expect(row).not.toContain("50%");
+  });
+
+  it("keeps the live colors out of the model text and in the row", async () => {
+    const updates: Array<{ text: string; live: string }> = [];
+    const result = await bashTool.execute(
+      "call-1",
+      {
+        command: "printf '\\033[32mlive\\033[m\\n'; sleep 30",
+        description: "colored live",
+        async_after_ms: 700,
+      },
+      undefined,
+      (update) =>
+        updates.push({
+          text: update.content
+            .flatMap((item) => (item.type === "text" ? [item.text] : []))
+            .join("\n"),
+          live: (update.details as BashDetails).live ?? "",
+        }),
+      fakeContext({ sessionId: "colored-live" }) as unknown as ExtensionToolContext,
+    );
+
+    killProcessGroup((result.structuredContent as { pgid: number }).pgid);
+    expect(updates.at(-1)?.live).toContain("\x1b[32mlive");
+    expect(updates.at(-1)?.text).not.toContain("\x1b");
+    expect(updates.at(-1)?.text).toContain("live");
+  });
+
   it("streams the live log while the command runs", async () => {
     const updates: BashDetails[] = [];
     const result = await bashTool.execute(
@@ -520,6 +595,7 @@ describe("renderResult", () => {
     details: BashDetails | undefined,
     expanded = false,
     state: Record<string, unknown> = {},
+    rowTheme: Theme = theme,
   ) {
     const result = {
       content:
@@ -531,7 +607,7 @@ describe("renderResult", () => {
     return bashTool.renderResult?.(
       result,
       { expanded, isPartial: false },
-      theme,
+      rowTheme,
       renderContext({ state }),
     );
   }
@@ -625,6 +701,51 @@ describe("renderResult", () => {
     const truncated = { ...base, truncated: true };
     expect(renderLines(render(truncated, true))).toContain("log: /logs/1-x.log");
     expect(renderLines(render(truncated, false))).not.toContain("log: /logs/1-x.log");
+  });
+
+  it("keeps the colors the output wrote and the row color around them", () => {
+    const text = renderLines(
+      render({ ...base, preview: "\x1b[31mred\x1b[0m plain" }, false, {}, coloredTheme),
+    );
+    // The output's own color, its reset, and the row color re-applied behind the rest of the line.
+    expect(text).toContain(`${RESET}${TOOL_OPEN}\x1b[31mred${RESET}${TOOL_OPEN} plain${RESET}`);
+  });
+
+  it("starts every line of colored output in the row color", () => {
+    const text = renderLines(
+      render({ ...base, preview: "\x1b[32mone\x1b[m\ntwo" }, true, {}, coloredTheme),
+    );
+    const output = text.split("\n").filter((line) => line.includes("one") || line.includes("two"));
+    expect(output).toHaveLength(2);
+    for (const line of output) expect(line.startsWith(`${RESET}${TOOL_OPEN}`)).toBe(true);
+  });
+
+  it("skips lines that hold nothing but formatting", () => {
+    const text = renderLines(
+      render({ ...base, preview: "\x1b[m\none\n\x1b[31m" }, false, {}, coloredTheme),
+    );
+    // The status line, the spacer, and the one line with text in it.
+    expect(text.split("\n")).toHaveLength(3);
+    expect(text).toContain("one");
+  });
+
+  it("shows only the last state of a line a carriage return rewrote", () => {
+    const text = renderLines(render({ ...base, preview: "10%\r50%\r100%\nnext" }));
+    expect(text).toContain("100%");
+    expect(text).not.toContain("10%");
+    expect(text).not.toContain("50%");
+    expect(text).toContain("next");
+  });
+
+  it("keeps the text of a line that ends in a carriage return", () => {
+    // A log with CRLF line endings leaves a carriage return at the end of every line.
+    expect(renderLines(render({ ...base, preview: "one\r\ntwo\r\n" }))).toContain("one\ntwo");
+  });
+
+  it("leaves the text alone under a theme that opens no color", () => {
+    expect(renderLines(render({ ...base, preview: "\x1b[31mred\x1b[m plain" }))).toContain(
+      "\x1b[31mred\x1b[m plain",
+    );
   });
 });
 
