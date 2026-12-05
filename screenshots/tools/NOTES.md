@@ -60,27 +60,39 @@ message; this seeds one instead of paying for a model call.
   globally, and it is the only scene that needs a model, so the provider
   extensions have to stay loaded.
 - **`--thinking off`** — asked for, but the footer still reported `⟐ low` on every
-  run, so the frame carries the model's reasoning and the crop is what keeps it
-  out.
+  run, so the model's reasoning is in the transcript and the crop is what frames
+  it.
+- **`--system-prompt` in `background-bash.toml`** — asks for a one-sentence reply.
+  The reply sits under the row, and every extra line of it pushes the row further
+  down the grid.
+- **`--session-dir`** — the runs are throwaway; this keeps them out of the real
+  session store.
+- **`size = "100x40"`** — at 30 rows the turn overflowed and the typed prompt
+  scrolled off the top, which is exactly the row the wider crop is there to show.
 
 ## Verification
 
     file ../auto-suggest-skill.png ../background-bash.png ../parrot.png ../socrates.png
 
-Expect 1744x904, 2064x424, 2064x1264 and 2264x864. Three traps:
+Expect 1744x904, 2064x864, 2064x1264 and 2264x864. Three traps:
 
 - `--no-extensions` looks like the clean way to keep startup warnings out of the
-  transcript, but the provider extensions are what resolve the model, so pi then
-  prints eight "No models match pattern" warnings instead. Don't.
+  transcript. It was tried for background-bash: the model still resolved (that
+  provider is built in), but pi printed five "No models match pattern" warnings
+  for the other configured models and dropped the machine's statusline for the
+  built-in one. Don't.
 - The socrates crop is anchored to the grid, not to the picker, so a re-run whose
   answer is longer or shorter moves the question block. Check the name of the
   selected option and the question before keeping the frame, and adjust `y`.
-- The background-bash crop is the same: the row sits below the model's reasoning,
-  which measured 0 to 1 rows shorter or taller between runs, so `height = 9` at
-  `y = 7` leaves exactly one blank row of slack either side. `crop` suppresses the
+- The background-bash crop is anchored to the top of the grid, and two things move
+  the transcript under it. The model's reasoning between the prompt and the row
+  measured 1 to 5 lines; eight would push the stop command out of the frame. And
+  the `rpiv-pi: bundled agents need attention` box, which some extension draws,
+  appears in roughly one run in five and shifts everything down eight rows, which
+  is why the crop starts at row 0 rather than at the prompt. `crop` suppresses the
   `txt` output, so the way to read a frame back is a temporary second
   `shot = "<name>-check"` with no crop and `formats = ["png", "txt"]`; it captures
-  the same frame, and its text shows whether the row fits inside the crop.
+  the same frame, and its text shows what landed inside the crop.
 
 ## Alternatives considered
 
