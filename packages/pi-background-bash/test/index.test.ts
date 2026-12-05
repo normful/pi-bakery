@@ -1,0 +1,649 @@
+/**
+ * Tests for the extension around the runner: the model-facing text, the session environment, the
+ * log paths, and what a call and its row report.
+ */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  ExtensionToolContext,
+  Theme,
+} from "@earendil-works/pi-coding-agent";
+import type { Component } from "@earendil-works/pi-tui";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import extension, {
+  ASYNC_AFTER_DESCRIPTION,
+  BASH_DESCRIPTION,
+  bashTool,
+  type BashDetails,
+  buildEnv,
+  DEFAULT_ASYNC_AFTER_MS,
+  PROMPT_GUIDELINES,
+  PROMPT_SNIPPET,
+  resolveLogPath,
+} from "../src/index.js";
+import { killProcessGroup } from "../src/run.js";
+
+/** Fake theme whose `fg` and `bold` are identity, so the rendered text stays assertable. */
+const theme = {
+  fg: (_color: string, text: string) => text,
+  bold: (text: string) => text,
+} as unknown as Theme;
+
+interface FakeContextOptions {
+  cwd?: string;
+  model?: { provider: string; id: string };
+  sessionFile?: string;
+  sessionId?: string;
+  thinkingLevel?: string;
+}
+
+function fakeContext(options: FakeContextOptions = {}): ExtensionContext {
+  const {
+    cwd = process.cwd(),
+    model,
+    sessionFile,
+    sessionId = "session-1",
+    thinkingLevel,
+  } = options;
+  return {
+    cwd,
+    model,
+    thinkingLevel,
+    sessionManager: {
+      getSessionId: () => sessionId,
+      getSessionFile: () => sessionFile,
+    },
+  } as unknown as ExtensionContext;
+}
+
+/** Only the render-context fields the tool reads. */
+function renderContext(overrides: Record<string, unknown> = {}) {
+  return {
+    args: {},
+    toolCallId: "call-1",
+    invalidate: () => {},
+    keyHint: (_binding: string, description: string) => `ctrl+o ${description}`,
+    lastComponent: undefined,
+    state: {},
+    ...overrides,
+  } as never;
+}
+
+function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
+  return result.content
+    .flatMap((item) => (item.type === "text" && item.text ? [item.text] : []))
+    .join("\n");
+}
+
+async function gone(pid: number, timeoutMs = 5000): Promise<boolean> {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
+function renderLines(component: Component | undefined): string {
+  if (!component) throw new Error("nothing was rendered");
+  return component
+    .render(80)
+    .map((line) => line.trimEnd())
+    .join("\n");
+}
+
+/** Each test gets its own `$TMPDIR`, so the logs a call writes leave nothing behind. */
+let tempRoot: string;
+let originalTempDir: string | undefined;
+
+beforeEach(() => {
+  originalTempDir = process.env.TMPDIR;
+  tempRoot = mkdtempSync(join(tmpdir(), "pi-bg-bash-index-"));
+  process.env.TMPDIR = tempRoot;
+});
+
+afterEach(() => {
+  if (originalTempDir === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = originalTempDir;
+  rmSync(tempRoot, { recursive: true, force: true });
+});
+
+describe("model-facing text", () => {
+  const strings: Array<[string, string]> = [
+    ["BASH_DESCRIPTION", BASH_DESCRIPTION],
+    ["PROMPT_SNIPPET", PROMPT_SNIPPET],
+    ["ASYNC_AFTER_DESCRIPTION", ASYNC_AFTER_DESCRIPTION],
+    ...PROMPT_GUIDELINES.map(
+      (line, index) => [`PROMPT_GUIDELINES[${index}]`, line] as [string, string],
+    ),
+  ];
+
+  it.each(strings)("%s stays inside the AGENTS.md budget", (_name, text) => {
+    expect(text.length).toBeLessThan(100);
+    expect(text.split(/\s+/).length).toBeLessThan(20);
+  });
+
+  it("describes the tool in one sentence", () => {
+    expect(BASH_DESCRIPTION.split(".").filter((part) => part.trim().length > 0)).toHaveLength(1);
+  });
+
+  it("registers under the name bash with the shortened text", () => {
+    expect(bashTool.name).toBe("bash");
+    expect(bashTool.description).toBe(BASH_DESCRIPTION);
+    expect(bashTool.promptSnippet).toBe(PROMPT_SNIPPET);
+    expect(bashTool.promptGuidelines).toEqual(PROMPT_GUIDELINES);
+  });
+});
+
+describe("buildEnv", () => {
+  it("drops the session details when there is no context", () => {
+    process.env.PI_SESSION_ID = "stale";
+    process.env.PI_MODEL = "stale";
+    try {
+      const env = buildEnv(undefined);
+      expect(env.PI_SESSION_ID).toBeUndefined();
+      expect(env.PI_MODEL).toBeUndefined();
+    } finally {
+      delete process.env.PI_SESSION_ID;
+      delete process.env.PI_MODEL;
+    }
+  });
+
+  it("exposes the session file, model and thinking level", () => {
+    const env = buildEnv(
+      fakeContext({
+        model: { provider: "anthropic", id: "claude" },
+        sessionFile: "/sessions/s1.jsonl",
+        sessionId: "s1",
+        thinkingLevel: "high",
+      }),
+    );
+    expect(env.PI_SESSION_ID).toBe("s1");
+    expect(env.PI_SESSION_FILE).toBe("/sessions/s1.jsonl");
+    expect(env.PI_PROVIDER).toBe("anthropic");
+    expect(env.PI_MODEL).toBe("claude");
+    expect(env.PI_REASONING_LEVEL).toBe("high");
+  });
+
+  it("leaves out what the session does not have", () => {
+    const env = buildEnv(fakeContext({ sessionId: "bare" }));
+    expect(env.PI_SESSION_ID).toBe("bare");
+    expect(env.PI_SESSION_FILE).toBeUndefined();
+    expect(env.PI_PROVIDER).toBeUndefined();
+    expect(env.PI_REASONING_LEVEL).toBeUndefined();
+  });
+});
+
+describe("resolveLogPath", () => {
+  it("numbers the logs of one session and names them after the description", async () => {
+    const first = await resolveLogPath(fakeContext({ sessionId: "counted" }), "List Files!");
+    const second = await resolveLogPath(fakeContext({ sessionId: "counted" }), "list files");
+    expect(first).toBe(join(tempRoot, "pi-bash", "counted", "1-list-files.log"));
+    expect(second).toBe(join(tempRoot, "pi-bash", "counted", "2-list-files.log"));
+  });
+
+  it("falls back to cmd for a description with no usable characters", async () => {
+    const path = await resolveLogPath(fakeContext({ sessionId: "symbols" }), "!! ??");
+    expect(path.endsWith("-cmd.log")).toBe(true);
+  });
+
+  it("truncates a long description to 32 characters", async () => {
+    const path = await resolveLogPath(fakeContext({ sessionId: "long" }), "a".repeat(50));
+    expect(path.endsWith(`-${"a".repeat(32)}.log`)).toBe(true);
+  });
+
+  it("uses a segment fallback for a session id with nothing usable, and a pid for no context", async () => {
+    expect(await resolveLogPath(fakeContext({ sessionId: "" }), "x")).toBe(
+      join(tempRoot, "pi-bash", "session", "1-x.log"),
+    );
+    expect(await resolveLogPath(fakeContext({ sessionId: "a/b c" }), "y")).toContain(
+      join("pi-bash", "a-b-c"),
+    );
+    expect(await resolveLogPath(undefined, "z")).toContain(join("pi-bash", `pid-${process.pid}`));
+  });
+});
+
+describe.skipIf(process.platform === "win32")("execute", () => {
+  it("returns the output of a completed command", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "printf 'hello\\n'", description: "say hello" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "completed" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      status: "completed",
+      command: "printf 'hello\\n'",
+      exit_code: 0,
+      head: "hello",
+      truncated: false,
+      omitted_lines: 0,
+    });
+    expect(textOf(result)).toContain("exit 0 in");
+    expect(textOf(result)).toContain("hello");
+    expect(result.details?.status).toBe("completed");
+  });
+
+  it("reports a failing exit code as an error result", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "echo bad; exit 3", description: "fail" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "failed" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ status: "completed", exit_code: 3 });
+    expect(textOf(result)).toContain("exit 3");
+  });
+
+  it("names the signal that killed the shell", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "kill -TERM $$", description: "kill itself" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "signalled" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(result.structuredContent).toMatchObject({
+      status: "completed",
+      exit_code: 143,
+      signal: "SIGTERM",
+    });
+    expect(textOf(result)).toContain("(SIGTERM)");
+  });
+
+  it("keeps a command running past the deadline and reports how to follow and stop it", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "echo started; sleep 30", description: "long run", async_after_ms: 300 },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "running" }) as unknown as ExtensionToolContext,
+    );
+
+    const structured = result.structuredContent as {
+      pgid: number;
+      stop_command: string;
+      tail_command: string;
+    };
+    try {
+      expect(result.structuredContent).toMatchObject({ status: "running", head: "started" });
+      expect(structured.stop_command).toBe(`kill -TERM -- -${structured.pgid}`);
+      expect(structured.tail_command).toContain("tail -f");
+      expect(textOf(result)).toContain("still running after");
+      expect(textOf(result)).toContain("stop:");
+    } finally {
+      killProcessGroup(structured.pgid);
+    }
+  });
+
+  it("cuts a long log into a head and a tail and points at the full log", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "for i in $(seq 1 2000); do echo line $i; done", description: "long output" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "truncated" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(result.structuredContent).toMatchObject({
+      status: "completed",
+      truncated: true,
+      omitted_lines: 1200,
+      tail_command: expect.stringContaining("tail -f"),
+    });
+    expect(textOf(result)).toContain("... 1200 lines omitted ...");
+    expect(textOf(result)).toContain("log:");
+  });
+
+  it("streams the live log while the command runs", async () => {
+    const updates: BashDetails[] = [];
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "echo live; sleep 30", description: "live view", async_after_ms: 600 },
+      undefined,
+      (update) => updates.push(update.details as BashDetails),
+      fakeContext({ sessionId: "live" }) as unknown as ExtensionToolContext,
+    );
+
+    const pgid = (result.structuredContent as { pgid: number }).pgid;
+    killProcessGroup(pgid);
+    expect(updates.length).toBeGreaterThan(0);
+    expect(updates[0]?.status).toBe("running");
+    expect(updates.at(-1)?.live).toContain("live");
+  });
+
+  it("reports a running command that has not written anything yet", async () => {
+    const updates: BashDetails[] = [];
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "sleep 30", description: "quiet", async_after_ms: 600 },
+      undefined,
+      (update) => updates.push(update.details as BashDetails),
+      fakeContext({ sessionId: "quiet" }) as unknown as ExtensionToolContext,
+    );
+
+    killProcessGroup((result.structuredContent as { pgid: number }).pgid);
+    expect(updates[0]?.status).toBe("running");
+    expect(updates[0]?.live).toBe("");
+    expect(updates[0]?.preview).toBe("");
+  });
+
+  it("keeps the head and tail of a log that is already long when the deadline passes", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      {
+        command: "for i in $(seq 1 2000); do echo line $i; done; sleep 30",
+        description: "long runner",
+        async_after_ms: 900,
+      },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "long-runner" }) as unknown as ExtensionToolContext,
+    );
+
+    const structured = result.structuredContent as { pgid: number; tail: string };
+    killProcessGroup(structured.pgid);
+    expect(result.structuredContent).toMatchObject({
+      status: "running",
+      truncated: true,
+      omitted_lines: 1200,
+      total_lines: 2000,
+    });
+    expect(structured.tail).toContain("line 2000");
+  });
+
+  it("previews a command whose log is larger than the whole-scan limit", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "yes 'line line' | head -n 1000000", description: "huge output" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "huge" }) as unknown as ExtensionToolContext,
+    );
+
+    const structured = result.structuredContent as Record<string, unknown>;
+    expect(structured).toMatchObject({ status: "completed", truncated: true });
+    expect(structured.tail).toEqual(expect.any(String));
+    expect(structured.omitted_lines).toBeUndefined();
+    expect(structured.tail_command).toEqual(expect.stringContaining("tail -f"));
+  });
+
+  it("reports a running command whose log is too large to count", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      {
+        command: "yes 'line line' | head -n 1000000; sleep 30",
+        description: "huge runner",
+        async_after_ms: 900,
+      },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "huge-runner" }) as unknown as ExtensionToolContext,
+    );
+
+    const structured = result.structuredContent as Record<string, unknown>;
+    killProcessGroup(structured.pgid as number);
+    expect(structured).toMatchObject({ status: "running", truncated: true });
+    expect(structured.omitted_lines).toBeUndefined();
+    expect(structured.total_lines).toBeUndefined();
+  });
+
+  it("stops the commands it left running when the session shuts down", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "sleep 30", description: "left running", async_after_ms: 0 },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "shutdown" }) as unknown as ExtensionToolContext,
+    );
+    const pgid = (result.structuredContent as { pgid: number }).pgid;
+    expect(() => process.kill(pgid, 0)).not.toThrow();
+
+    const on = vi.fn();
+    extension({ registerTool: vi.fn(), on } as unknown as ExtensionAPI);
+    const shutdown = on.mock.calls.find(
+      ([event]) => event === "session_shutdown",
+    )?.[1] as () => void;
+    shutdown();
+
+    expect(await gone(pgid)).toBe(true);
+  });
+
+  it("throws the output of a command it had to abort", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      bashTool.execute(
+        "call-1",
+        { command: "sleep 30", description: "aborted" },
+        controller.signal,
+        undefined,
+        fakeContext({ sessionId: "aborted" }) as unknown as ExtensionToolContext,
+      ),
+    ).rejects.toThrow(/Command aborted after .*s\n\n/);
+  });
+
+  it("falls back to the process working directory when the context has none", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "pwd", description: "where" },
+      undefined,
+      undefined,
+      { ...fakeContext({ sessionId: "cwd" }), cwd: undefined } as unknown as ExtensionToolContext,
+    );
+
+    expect((result.structuredContent as { head: string }).head).toBe(process.cwd());
+  });
+});
+
+describe("renderCall", () => {
+  it("shows the description and the command on one line each", () => {
+    const state: Record<string, unknown> = {};
+    const context = renderContext({ state });
+    const component = bashTool.renderCall?.(
+      { command: "ls\n   -la", description: "  list   files " },
+      theme,
+      context,
+    );
+    expect(renderLines(component)).toBe("bash · list files\n$ ls -la");
+    // The elapsed time of a running command needs a tick, and the result render stops it.
+    expect(state.timer).toBeDefined();
+    bashTool.renderResult?.(
+      { content: [], details: undefined as never },
+      { expanded: false, isPartial: false },
+      theme,
+      context,
+    );
+    expect(state.timer).toBeUndefined();
+  });
+
+  it("repaints the row once a second while the call runs", () => {
+    vi.useFakeTimers();
+    try {
+      const state: Record<string, unknown> = {};
+      const invalidate = vi.fn();
+      const context = renderContext({ invalidate, state });
+      bashTool.renderCall?.({ command: "sleep 30", description: "slow" }, theme, context);
+      vi.advanceTimersByTime(1000);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      bashTool.renderResult?.(
+        { content: [], details: undefined as never },
+        { expanded: false, isPartial: false },
+        theme,
+        context,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks a call with no description or command", () => {
+    const context = renderContext();
+    const component = bashTool.renderCall?.({ command: "", description: "" }, theme, context);
+    expect(renderLines(component)).toBe("bash · (no description)\n$ ...");
+    const unset = bashTool.renderCall?.({}, theme, context);
+    expect(renderLines(unset)).toBe("bash · (no description)\n$ ...");
+    bashTool.renderResult?.(
+      { content: [], details: undefined as never },
+      { expanded: false, isPartial: false },
+      theme,
+      context,
+    );
+  });
+});
+
+describe("renderResult", () => {
+  const base: BashDetails = {
+    status: "completed",
+    elapsedMs: 1500,
+    logPath: "/logs/1-x.log",
+    preview: "one\ntwo",
+    exitCode: 0,
+  };
+
+  function render(
+    details: BashDetails | undefined,
+    expanded = false,
+    state: Record<string, unknown> = {},
+  ) {
+    const result = {
+      content:
+        details === undefined
+          ? [{ type: "text" as const, text: "boom" }]
+          : [{ type: "text" as const, text: "" }],
+      details: details as never,
+    };
+    return bashTool.renderResult?.(
+      result,
+      { expanded, isPartial: false },
+      theme,
+      renderContext({ state }),
+    );
+  }
+
+  it("shows text and no details as an error", () => {
+    expect(renderLines(render(undefined)!)).toContain("boom");
+  });
+
+  it("falls back to a message when there is no text either", () => {
+    const result = {
+      content: [{ type: "image" as const, data: "", mimeType: "image/png" }],
+      details: undefined as never,
+    };
+    const component = bashTool.renderResult?.(
+      result,
+      { expanded: false, isPartial: false },
+      theme,
+      renderContext(),
+    );
+    expect(renderLines(component)).toContain("bash failed");
+  });
+
+  it("shows exit 0 and the preview, keeping the timer alive while partial", () => {
+    const state = { timer: setInterval(() => {}, 1000) };
+    const component = bashTool.renderResult?.(
+      { content: [], details: base },
+      { expanded: false, isPartial: true },
+      theme,
+      renderContext({ state }),
+    );
+    clearInterval(state.timer);
+    expect(renderLines(component)).toContain("exit 0 · 1.5s");
+    expect(renderLines(component)).toContain("one\ntwo");
+  });
+
+  it("collapses everything but the last five lines", () => {
+    const lines = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`);
+    const component = render({ ...base, preview: lines.join("\n") });
+    const text = renderLines(component);
+    expect(text).toContain("... 3 earlier lines, ctrl+o to expand");
+    expect(text).toContain("line 4");
+    expect(text).not.toContain("line 3\n");
+  });
+
+  it("shows every line when expanded", () => {
+    const lines = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`);
+    const text = renderLines(render({ ...base, preview: lines.join("\n"), exitCode: 2 }, true));
+    expect(text).toContain("exit 2");
+    expect(text).toContain("line 1");
+  });
+
+  it("shows an unknown exit code as a question mark", () => {
+    expect(renderLines(render({ ...base, exitCode: undefined }))).toContain("exit ?");
+  });
+
+  it("keeps the stop command visible and the log path behind the expanded view", () => {
+    const running: BashDetails = {
+      status: "running",
+      elapsedMs: 2000,
+      logPath: "/logs/2-y.log",
+      preview: "working",
+      pgid: 42,
+      stopCommand: "kill -TERM -- -42",
+    };
+    expect(renderLines(render(running))).toContain("still running · 2.0s · pgid 42");
+    expect(renderLines(render(running))).toContain("stop: kill -TERM -- -42");
+    expect(renderLines(render(running))).not.toContain("log: /logs/2-y.log");
+    expect(renderLines(render(running, true))).toContain("log: /logs/2-y.log");
+  });
+
+  it("leaves out an unknown pgid and a running result without a stop command", () => {
+    const running: BashDetails = {
+      status: "running",
+      elapsedMs: 2000,
+      logPath: "/logs/3-z.log",
+      preview: "",
+    };
+    const text = renderLines(render({ ...running, status: "completed", exitCode: 0 }));
+    expect(text).toContain("exit 0 · 2.0s");
+    const rendered = bashTool.renderResult?.(
+      { content: [], details: running },
+      { expanded: false, isPartial: false },
+      theme,
+      renderContext(),
+    );
+    expect(renderLines(rendered)).toContain("still running · 2.0s");
+    expect(renderLines(rendered)).not.toContain("stop:");
+  });
+
+  it("shows the log path of a truncated completed result when expanded", () => {
+    const truncated = { ...base, truncated: true };
+    expect(renderLines(render(truncated, true))).toContain("log: /logs/1-x.log");
+    expect(renderLines(render(truncated, false))).not.toContain("log: /logs/1-x.log");
+  });
+});
+
+describe("bashExtension", () => {
+  it("registers the tool and stops background commands on shutdown", () => {
+    const registerTool = vi.fn();
+    const on = vi.fn();
+    extension({ registerTool, on } as unknown as ExtensionAPI);
+
+    expect(registerTool).toHaveBeenCalledWith(bashTool);
+    const shutdown = on.mock.calls.find(
+      ([event]) => event === "session_shutdown",
+    )?.[1] as () => void;
+    expect(() => shutdown()).not.toThrow();
+  });
+});
+
+/** The default deadline, which the parameter description names. */
+it("defaults to the deadline the description names", () => {
+  expect(DEFAULT_ASYNC_AFTER_MS).toBe(120_000);
+  expect(ASYNC_AFTER_DESCRIPTION).toContain(String(DEFAULT_ASYNC_AFTER_MS));
+});
