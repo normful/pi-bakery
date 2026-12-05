@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-05
+
+Rebuilt against Pi 1.8.0, whose `Markdown.render()` returns `readonly string[]`. Rendering behavior is unchanged.
+
 ## [0.2.0] - 2026-10-26
 
 ### Changed
@@ -28,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Structured `socrates` tool for asking the user questions with a single-select picker, multi-select and multi-question tab flows with a Submit review tab, and inline note editing.
 
 [Unreleased]: https://github.com/normful/pi-bakery/commits/main/packages/pi-socrates
+[0.2.1]: https://www.npmjs.com/package/@normful/pi-socrates/v/0.2.1
 [0.2.0]: https://www.npmjs.com/package/@normful/pi-socrates/v/0.2.0
 [0.1.1]: https://www.npmjs.com/package/@normful/pi-socrates/v/0.1.1
 [0.1.0]: https://www.npmjs.com/package/@normful/pi-socrates/v/0.1.0

@@ -86,7 +86,7 @@ function renderMarkdownBlock(
   width: number,
   markdownTheme: MarkdownTheme,
   color: (text: string) => string,
-): string[] {
+): readonly string[] {
   return new Markdown(source, 0, 0, markdownTheme, { color }).render(Math.max(1, width - 1));
 }
 

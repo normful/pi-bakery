@@ -166,7 +166,49 @@ function harness(
       };
       const result = (await fire("before_agent_start", {
         type: "before_agent_start",
+        messageType: "user",
         prompt,
+        systemPromptOptions,
+      })) as TurnResult["result"];
+      return { skills: systemPromptOptions.skills, sections: systemPromptOptions.sections, result };
+    },
+    /**
+     * The event shape of Pi before 1.2.0, which had no `messageType` and a `prompt` on every run.
+     * The extension still installs against those hosts.
+     */
+    async legacyTurn(prompt: string): Promise<TurnResult> {
+      const systemPromptOptions = {
+        cwd: process.cwd(),
+        skills: [...ROSTER],
+        sections: {} as Record<string, string>,
+      };
+      const result = (await fire("before_agent_start", {
+        type: "before_agent_start",
+        prompt,
+        systemPromptOptions,
+      })) as TurnResult["result"];
+      return { skills: systemPromptOptions.skills, sections: systemPromptOptions.sections, result };
+    },
+    /**
+     * A run Pi starts from `sendMessage(..., { triggerTurn: true })` while idle. Pi 1.2.0 splits
+     * `before_agent_start` into a user and a custom event, and only the user one carries `prompt`.
+     */
+    async customTurn(text: string): Promise<TurnResult> {
+      const systemPromptOptions = {
+        cwd: process.cwd(),
+        skills: [...ROSTER],
+        sections: {} as Record<string, string>,
+      };
+      const result = (await fire("before_agent_start", {
+        type: "before_agent_start",
+        messageType: "custom",
+        message: {
+          role: "custom",
+          customType: "notice",
+          content: text,
+          display: false,
+          timestamp: 0,
+        },
         systemPromptOptions,
       })) as TurnResult["result"];
       return { skills: systemPromptOptions.skills, sections: systemPromptOptions.sections, result };
@@ -201,6 +243,27 @@ describe("before_agent_start", () => {
     expect(turn.sections[GUIDANCE_SECTION]).toBe(GUIDANCE);
     expect(test.decided).toHaveLength(2);
     expect(turn.result?.message?.content).toContain("commit");
+  });
+
+  it("still routes on a host that sends no messageType", async () => {
+    const test = harness();
+    await test.start();
+
+    const turn = await test.legacyTurn("what does this repo do");
+
+    expect(turn.skills).toEqual([]);
+    expect(test.decided).toHaveLength(2);
+  });
+
+  it("routes on the text of a custom message, which carries no prompt", async () => {
+    const test = harness();
+    await test.start();
+
+    const turn = await test.customTurn("what does this repo do");
+
+    expect(turn.skills).toEqual([]);
+    expect(test.decided).toHaveLength(2);
+    expect(turn.result?.message?.content).toBeTruthy();
   });
 
   it("routes a one-word prompt that names a skill, and again on the next turn", async () => {
