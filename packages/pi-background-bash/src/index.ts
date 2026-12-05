@@ -228,9 +228,7 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
 
     container.addChild(new Text(statusLine(details, theme), 0, 0));
 
-    const lines = (details.live ?? details.preview)
-      .split("\n")
-      .filter((line) => stripFormatting(line).length > 0);
+    const lines = rowLines(details.live ?? details.preview);
     const visible = options.expanded ? lines : lines.slice(-COLLAPSED_LINES);
     if (lines.length > 0 && !options.expanded && visible.length < lines.length) {
       visible.unshift(
@@ -365,6 +363,29 @@ function statusLine(details: BashDetails, theme: Theme): string {
 
 /** SGR reset, as a command that turns color off writes it. */
 const RESET = "\x1b[0m";
+
+/**
+ * The output as the row shows it: one entry per line that has any text, with the part of each line a
+ * carriage return left on screen. A terminal rewrites a line in place, so only the last state of it
+ * is what the row can show.
+ */
+function rowLines(text: string): string[] {
+  return text
+    .split("\n")
+    .map(lastSegment)
+    .filter((line) => stripFormatting(line).length > 0);
+}
+
+/** The last state of one line, after the carriage returns that rewrote it in place. */
+function lastSegment(line: string): string {
+  if (!line.includes("\r")) return line;
+  const segments = line.split("\r");
+  for (let index = segments.length - 1; index >= 0; index--) {
+    const segment = segments[index];
+    if (segment.length > 0) return segment;
+  }
+  return "";
+}
 
 /**
  * The row's color, held around output that carries colors of its own: every line starts colored, and

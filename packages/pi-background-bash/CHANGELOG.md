@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Output that carries color no longer shows the escape sequences themselves. The row renders the colors the command wrote, and the row's own color comes back after each of the output's resets, so a colored `git diff` reads as a colored diff; the model's copy of the same output is plain text. Cursor moves, erases, window titles and hyperlinks are dropped rather than shown.
+- A line a command rewrote in place with a carriage return — a progress bar, for example — now shows only its last state in the row, since a terminal would have left only that. Every earlier state used to arrive in the row too. The model still reads the line as the command wrote it.
 
 ## [0.1.0] - 2026-12-06
 

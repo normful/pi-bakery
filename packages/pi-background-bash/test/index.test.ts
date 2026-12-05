@@ -337,6 +337,28 @@ describe.skipIf(process.platform === "win32")("execute", () => {
     expect((result.details as BashDetails).preview).toBe("\x1b[31mred\x1b[m plain");
   });
 
+  it("keeps the carriage returns in the model text and out of the row", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "printf '10%%\\r50%%\\r100%%\\n'", description: "progress" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "progress" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(result.structuredContent).toMatchObject({ head: "10%\r50%\r100%" });
+    const row = renderLines(
+      bashTool.renderResult?.(
+        { content: result.content, details: result.details as never },
+        { expanded: false, isPartial: false },
+        theme,
+        renderContext(),
+      ),
+    );
+    expect(row).toContain("100%");
+    expect(row).not.toContain("50%");
+  });
+
   it("keeps the live colors out of the model text and in the row", async () => {
     const updates: Array<{ text: string; live: string }> = [];
     const result = await bashTool.execute(
@@ -705,6 +727,19 @@ describe("renderResult", () => {
     // The status line, the spacer, and the one line with text in it.
     expect(text.split("\n")).toHaveLength(3);
     expect(text).toContain("one");
+  });
+
+  it("shows only the last state of a line a carriage return rewrote", () => {
+    const text = renderLines(render({ ...base, preview: "10%\r50%\r100%\nnext" }));
+    expect(text).toContain("100%");
+    expect(text).not.toContain("10%");
+    expect(text).not.toContain("50%");
+    expect(text).toContain("next");
+  });
+
+  it("keeps the text of a line that ends in a carriage return", () => {
+    // A log with CRLF line endings leaves a carriage return at the end of every line.
+    expect(renderLines(render({ ...base, preview: "one\r\ntwo\r\n" }))).toContain("one\ntwo");
   });
 
   it("leaves the text alone under a theme that opens no color", () => {
