@@ -388,11 +388,13 @@ describe("createStopSecretsLeaks — before_agent_start", () => {
     createStopSecretsLeaks(deps)(mock.pi);
     const result = await mock.triggerBeforeAgentStart({
       type: "before_agent_start",
+      messageType: "user",
       prompt: "hi",
       systemPrompt: "BASE",
       systemPromptOptions: {
         cwd: "/tmp/work",
         selectedTools: [],
+        hiddenTools: [],
         toolSnippets: {},
         toolGuidelines: {},
         promptGuidelines: [],
@@ -432,11 +434,13 @@ describe("createStopSecretsLeaks — before_agent_start", () => {
     await new Promise((r) => setTimeout(r, 0));
     const result = await mock.triggerBeforeAgentStart({
       type: "before_agent_start",
+      messageType: "user",
       prompt: "hi",
       systemPrompt: "BASE",
       systemPromptOptions: {
         cwd: "/tmp/work",
         selectedTools: [],
+        hiddenTools: [],
         toolSnippets: {},
         toolGuidelines: {},
         promptGuidelines: [],

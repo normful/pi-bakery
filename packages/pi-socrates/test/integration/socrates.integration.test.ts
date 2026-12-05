@@ -205,7 +205,8 @@ describe("integration: cancel, validation, non-TUI guard (INT-4)", () => {
 
     expect(h.customCallCount()).toBe(0);
     const texts = toolResultText(h.session.sessionManager.getBranch());
-    expect(texts.some((t) => t.includes("must not have fewer than 1 items"))).toBe(true);
+    // Pi 1.8 words the schema failure itself: "Validation failed for tool …: questions: expected at least 1 items".
+    expect(texts.some((t) => t.includes("questions: expected at least 1 items"))).toBe(true);
   });
 
   it("rejects out-of-range recommended without invoking the UI", async () => {

@@ -19,7 +19,13 @@
  * context dedup and the thresholds are A's. The on-demand tool and the trigger configuration are
  * removed; the model preference, the config file, the statistics and the status command are new.
  */
-import type { ClassifierApi, ClassifierModel, ClassifierResult } from "@earendil-works/pi-ai";
+import type {
+  ClassifierApi,
+  ClassifierModel,
+  ClassifierResult,
+  ImageContent,
+  TextContent,
+} from "@earendil-works/pi-ai";
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import type {
   ExtensionAPI,
@@ -81,6 +87,18 @@ export function toRoster(skills: readonly Skill[] | undefined): RosterSkill[] {
       description: skill.description,
       filePath: skill.filePath,
     }));
+}
+
+/**
+ * The text of a custom message, which starts a run in place of a user prompt. Pi fires
+ * `before_agent_start` for both, and only the user branch carries a `prompt`.
+ */
+function customMessageText(content: string | readonly (TextContent | ImageContent)[]): string {
+  if (typeof content === "string") return content;
+  return content
+    .filter((part): part is TextContent => part.type === "text")
+    .map((part) => part.text)
+    .join("\n");
 }
 
 /** The part of `before_agent_start`'s event this extension reads and writes. */
@@ -208,7 +226,10 @@ export default function (pi: ExtensionAPI) {
     // Read the roster before stripping it. The strip below empties this event, and every gate past it
     // still needs the names.
     const roster = toRoster(event.systemPromptOptions.skills);
-    const task = event.prompt;
+    // `messageType` arrived in Pi 1.2.0. Anything that is not `"custom"` is a user turn, which keeps
+    // the older shape, a `prompt` and no `messageType`, on the user path.
+    const task =
+      event.messageType === "custom" ? customMessageText(event.message.content) : event.prompt;
     const excluded = new Set(current.config.neverSuggest);
     const candidates = roster.filter((skill) => !excluded.has(skill.name));
 

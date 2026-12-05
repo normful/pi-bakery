@@ -1,10 +1,19 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import type { EntryRenderOptions } from "@earendil-works/pi-coding-agent";
 import { ENTRY_TYPE } from "../src/state.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
+
+/**
+ * `EntryRenderOptions` carries the host's keybinding hints since Pi 1.8, which this renderer does
+ * not draw. Keep the fixture complete so a new required field fails typecheck, not the test.
+ */
+function entryOptions(expanded: boolean): EntryRenderOptions {
+  return { expanded, keyText: () => "", keyHint: (_keybinding, description) => description };
+}
 
 /** Minimal pi mock with appendEntry + registerEntryRenderer. */
 function mkPi() {
@@ -108,7 +117,7 @@ describe("renderDebugEntry", () => {
       },
     } as any;
 
-    const collapsed = renderDebugEntry(entry, { expanded: false }, theme);
+    const collapsed = renderDebugEntry(entry, entryOptions(false), theme);
     const rendered = collapsed?.render(80).join("\n") ?? "";
     expect(rendered).toContain("[pi-auto-name] syncSurfaces");
     expect(rendered).toContain('"windowName":"w"'); // inline compact JSON
@@ -131,7 +140,7 @@ describe("renderDebugEntry", () => {
       },
     } as any;
 
-    const expanded = renderDebugEntry(entry, { expanded: true }, theme);
+    const expanded = renderDebugEntry(entry, entryOptions(true), theme);
     const rendered = expanded?.render(80).join("\n") ?? "";
     expect(rendered).toContain("[pi-auto-name] syncSurfaces");
     expect(rendered).toContain('"windowName"'); // pretty JSON (indented keys)
@@ -150,7 +159,7 @@ describe("renderDebugEntry", () => {
       data: { msg: "long", data: { seed: long }, at: "..." },
     } as any;
 
-    const collapsed = renderDebugEntry(entry, { expanded: false }, theme);
+    const collapsed = renderDebugEntry(entry, entryOptions(false), theme);
     const rendered = collapsed?.render(200).join("\n") ?? "";
     expect(rendered).toContain("[pi-auto-name] long");
     expect(rendered).toContain("…");
