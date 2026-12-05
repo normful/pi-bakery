@@ -14,7 +14,7 @@ Each extension is published to npm under the `@normful/` scope:
 pi install npm:@normful/pi-auto-name
 ```
 
-Some extensions need extra setup — `pi-stop-secrets-leaks` needs [betterleaks](https://github.com/betterleaks/betterleaks) — so check the package's README.
+Some extensions need extra setup: `pi-stop-secrets-leaks` needs [betterleaks](https://github.com/betterleaks/betterleaks), and `pi-auto-suggest-skill` needs a classifier provider API key. Check the package's README before installing.
 
 ## [`@normful/pi-auto-name`](./packages/pi-auto-name)
 
