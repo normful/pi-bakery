@@ -1,6 +1,6 @@
 # Screenshot capture
 
-tuishot scenes for the three screenshots that `pi.image` in
+tuishot scenes for the four screenshots that `pi.image` in
 `packages/pi-*/package.json` points at. `tuishot` spawns the real pi TUI under a
 PTY, waits on rendered text rather than a sleep, types into it, and rasterizes
 the captured cell grid.
@@ -16,17 +16,21 @@ committed PNGs.
 | Scene                     | Produces                    | Depends on                            |
 | ------------------------- | --------------------------- | ------------------------------------- |
 | `auto-suggest-skill.toml` | `../auto-suggest-skill.png` | the real `~/.pi/agent` stats file     |
+| `background-bash.toml`    | `../background-bash.png`    | one real model call; nondeterministic |
 | `parrot.toml`             | `../parrot.png`             | a regenerated seed session (below)    |
 | `socrates.toml`           | `../socrates.png`           | one real model call; nondeterministic |
 
 ## Path rules
 
-A relative `command` program resolves against the scene's `cwd`, **not** against
-the scene file's directory, so `auto-suggest-skill.toml` and `parrot.toml` name
-`node_modules/.bin/pi` relative to the repo root. `socrates.toml` runs with a
-`cwd` outside the repo, hence its absolute program path. Relative `cwd` and
-`output_dir` _do_ resolve from the scene file's directory. Command _arguments_
-are passed literally and resolve against `cwd`.
+A relative `command` program resolves against the scene file's directory, **not**
+against the scene's `cwd`. `background-bash.toml`, whose `cwd` is the repo root,
+failed with `screenshots/tools/node_modules/.bin/pi: No such file or directory`
+until its program became absolute; the same relative form is what
+`auto-suggest-skill.toml` and `parrot.toml` use, which is an earlier note in this
+file claiming the opposite and worth re-checking before either is re-run.
+Relative `cwd` and `output_dir` _do_ resolve from the scene file's directory, and
+so do `command` _arguments_: `background-bash.toml` names
+`packages/pi-background-bash/src/index.ts` relative to the repo root.
 
 The `fallback_fonts` are host paths. macOS: Hack Nerd Font Mono plus
 `/System/Library/Fonts/Apple Symbols.ttf`. Without them the bundled JetBrains
@@ -52,19 +56,43 @@ message; this seeds one instead of paying for a model call.
   that shot. `formats` carries no `txt` here for the same reason.
 - **`scale = 2`** — 10x20 logical pixels per cell at scale 1; scale 2 matches the
   resolution of the other files in `screenshots/`.
+- **`-e` without `--no-extensions`** — `pi-background-bash` is not installed
+  globally, and it is the only scene that needs a model, so the provider
+  extensions have to stay loaded.
+- **`--thinking off`** — asked for, but the footer still reported `⟐ low` on every
+  run, so the model's reasoning is in the transcript and the crop is what frames
+  it.
+- **`--system-prompt` in `background-bash.toml`** — asks for a one-sentence reply.
+  The reply sits under the row, and every extra line of it pushes the row further
+  down the grid.
+- **`--session-dir`** — the runs are throwaway; this keeps them out of the real
+  session store.
+- **`size = "100x40"`** — at 30 rows the turn overflowed and the typed prompt
+  scrolled off the top, which is exactly the row the wider crop is there to show.
 
 ## Verification
 
-    file ../auto-suggest-skill.png ../parrot.png ../socrates.png
+    file ../auto-suggest-skill.png ../background-bash.png ../parrot.png ../socrates.png
 
-Expect 1744x904, 2064x1264 and 2264x864. Two traps:
+Expect 1744x904, 2064x864, 2064x1264 and 2264x864. Three traps:
 
 - `--no-extensions` looks like the clean way to keep startup warnings out of the
-  transcript, but the provider extensions are what resolve the model, so pi then
-  prints eight "No models match pattern" warnings instead. Don't.
+  transcript. It was tried for background-bash: the model still resolved (that
+  provider is built in), but pi printed five "No models match pattern" warnings
+  for the other configured models and dropped the machine's statusline for the
+  built-in one. Don't.
 - The socrates crop is anchored to the grid, not to the picker, so a re-run whose
   answer is longer or shorter moves the question block. Check the name of the
   selected option and the question before keeping the frame, and adjust `y`.
+- The background-bash crop is anchored to the top of the grid, and two things move
+  the transcript under it. The model's reasoning between the prompt and the row
+  measured 1 to 5 lines; eight would push the stop command out of the frame. And
+  the `rpiv-pi: bundled agents need attention` box, which some extension draws,
+  appears in roughly one run in five and shifts everything down eight rows, which
+  is why the crop starts at row 0 rather than at the prompt. `crop` suppresses the
+  `txt` output, so the way to read a frame back is a temporary second
+  `shot = "<name>-check"` with no crop and `formats = ["png", "txt"]`; it captures
+  the same frame, and its text shows what landed inside the crop.
 
 ## Alternatives considered
 
