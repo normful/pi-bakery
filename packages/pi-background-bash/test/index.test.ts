@@ -266,8 +266,8 @@ describe.skipIf(process.platform === "win32")("execute", () => {
       truncated: false,
       omitted_lines: 0,
     });
-    expect(textOf(result)).toContain("exit 0 in");
-    expect(textOf(result)).toContain("hello");
+    // A clean exit opens straight into the output: only a failure names its code.
+    expect(textOf(result)).toBe("hello");
     expect(result.details?.status).toBe("completed");
   });
 
@@ -342,8 +342,23 @@ describe.skipIf(process.platform === "win32")("execute", () => {
       omitted_lines: 1200,
       tail_command: expect.stringContaining("tail -f"),
     });
+    // A clean exit opens straight into the output, and still points at the full log.
+    expect(textOf(result)).toMatch(/^line 1\nline 2\nline 3\n/);
+    expect(textOf(result)).not.toContain("exit 0 in");
     expect(textOf(result)).toContain("... 1200 lines omitted ...");
     expect(textOf(result)).toContain("log:");
+  });
+
+  it("says so when a clean exit printed nothing", async () => {
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "true", description: "silent" },
+      undefined,
+      undefined,
+      fakeContext({ sessionId: "silent" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(textOf(result)).toBe("(no output)");
   });
 
   it("keeps the colors of a command out of the model text and in the row", async () => {

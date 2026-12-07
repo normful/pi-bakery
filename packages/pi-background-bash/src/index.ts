@@ -417,9 +417,17 @@ function completedResult(
     wall_time_seconds: wallTimeSeconds,
     ...(preview.truncated ? { tail_command: tailCommand } : {}),
   };
+  // A clean exit opens straight into the output: `exit_code` already carries the code, and only a
+  // failure earns a line of its own.
+  const head =
+    exitCode === 0 && signal === undefined
+      ? []
+      : [
+          `exit ${exitCode} in ${duration(elapsedMs)}${signal === undefined ? "" : ` (${signal})`}`,
+          "",
+        ];
   const status = [
-    `exit ${exitCode} in ${duration(elapsedMs)}${signal === undefined ? "" : ` (${signal})`}`,
-    "",
+    ...head,
     modelPreview(preview),
     ...(preview.truncated ? ["", `log: ${logPath}`, `tail: ${tailCommand}`] : []),
   ].join("\n");
