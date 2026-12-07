@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A tool row now stays a few lines tall however long the command or its output is. The command is cut to the row width, and a command written over several lines is counted (`bash · scan · 3 lines`) instead of spread across as many rows as it has; the output shows its first and last line with `⋮ N lines between`, so a 40-line run or a 1700-character script costs six rows instead of twenty-three or more. Expanding the row still shows the command with the lines it was written with, and every line of output.
+- A command still running shows the first line of its log beside the latest one, and the count of what it leaves out, because the row re-reads the whole preview once a second while the five-line tail keeps feeding the model's progress text.
+- The status line now reads `exit code 1 · 3.2s` rather than `exit 1 · 3.2s`, names the signal that killed the shell (`exit code 143 (SIGTERM) · 1.2s`), and no longer repeats the process-group id that the `stop` command already spells out.
+- An aborted call is now an error result that keeps its output instead of a thrown message, so its row reads `aborted · 1.2s` with the same first-and-last preview as any other state.
+
 ## [0.1.1] - 2026-12-06
 
 ### Fixed

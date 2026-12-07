@@ -12,7 +12,7 @@ import type {
   ExtensionToolContext,
   Theme,
 } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
+import { type Component, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import extension, {
   ASYNC_AFTER_DESCRIPTION,
@@ -400,6 +400,8 @@ describe.skipIf(process.platform === "win32")("execute", () => {
     expect(updates.length).toBeGreaterThan(0);
     expect(updates[0]?.status).toBe("running");
     expect(updates.at(-1)?.live).toContain("live");
+    // The row draws the preview's first line as well as its last, so both have to be in it.
+    expect(updates.at(-1)?.preview).toContain("live");
   });
 
   it("reports a running command that has not written anything yet", async () => {
@@ -499,18 +501,30 @@ describe.skipIf(process.platform === "win32")("execute", () => {
     expect(await gone(pgid)).toBe(true);
   });
 
-  it("throws the output of a command it had to abort", async () => {
+  it("reports an aborted command as an error that keeps its output", async () => {
     const controller = new AbortController();
     controller.abort();
-    await expect(
-      bashTool.execute(
-        "call-1",
-        { command: "sleep 30", description: "aborted" },
-        controller.signal,
-        undefined,
-        fakeContext({ sessionId: "aborted" }) as unknown as ExtensionToolContext,
+    const result = await bashTool.execute(
+      "call-1",
+      { command: "sleep 30", description: "aborted" },
+      controller.signal,
+      undefined,
+      fakeContext({ sessionId: "aborted" }) as unknown as ExtensionToolContext,
+    );
+
+    expect(textOf(result)).toMatch(/^Command aborted after .*s\n\n/);
+    expect(result.isError).toBe(true);
+    expect((result.details as BashDetails).status).toBe("aborted");
+    expect(
+      renderLines(
+        bashTool.renderResult?.(
+          { content: result.content, details: result.details as never },
+          { expanded: false, isPartial: false },
+          theme,
+          renderContext(),
+        ),
       ),
-    ).rejects.toThrow(/Command aborted after .*s\n\n/);
+    ).toContain("aborted");
   });
 
   it("falls back to the process working directory when the context has none", async () => {
@@ -527,58 +541,45 @@ describe.skipIf(process.platform === "win32")("execute", () => {
 });
 
 describe("renderCall", () => {
+  const call = (args: Record<string, unknown>, expanded = false) =>
+    bashTool.renderCall?.(args, theme, renderContext({ expanded }));
+
   it("shows the description and the command on one line each", () => {
-    const state: Record<string, unknown> = {};
-    const context = renderContext({ state });
-    const component = bashTool.renderCall?.(
-      { command: "ls\n   -la", description: "  list   files " },
-      theme,
-      context,
-    );
+    const component = call({ command: "ls -la", description: "  list   files " });
     expect(renderLines(component)).toBe("bash · list files\n$ ls -la");
-    // The elapsed time of a running command needs a tick, and the result render stops it.
-    expect(state.timer).toBeDefined();
-    bashTool.renderResult?.(
-      { content: [], details: undefined as never },
-      { expanded: false, isPartial: false },
-      theme,
-      context,
-    );
-    expect(state.timer).toBeUndefined();
   });
 
-  it("repaints the row once a second while the call runs", () => {
-    vi.useFakeTimers();
-    try {
-      const state: Record<string, unknown> = {};
-      const invalidate = vi.fn();
-      const context = renderContext({ invalidate, state });
-      bashTool.renderCall?.({ command: "sleep 30", description: "slow" }, theme, context);
-      vi.advanceTimersByTime(1000);
-      expect(invalidate).toHaveBeenCalledTimes(1);
-      bashTool.renderResult?.(
-        { content: [], details: undefined as never },
-        { expanded: false, isPartial: false },
-        theme,
-        context,
-      );
-    } finally {
-      vi.useRealTimers();
-    }
+  it("counts the lines of a command written over several lines", () => {
+    const component = call({ command: "for f in *.ts; do\n  echo $f\ndone", description: "loop" });
+    expect(renderLines(component)).toBe("bash · loop · 3 lines\n$ for f in *.ts; do echo $f done");
+  });
+
+  it("keeps the lines the command was written with when expanded", () => {
+    const component = call(
+      { command: "for f in *.ts; do\n  echo $f\ndone", description: "loop" },
+      true,
+    );
+    expect(renderLines(component)).toBe(
+      "bash · loop · 3 lines\n$ for f in *.ts; do\n  echo $f\ndone",
+    );
+  });
+
+  it("cuts a long command to the width the row is drawn at", () => {
+    const command = `npm run build -- ${Array.from({ length: 20 }, (_, i) => `--flag-${i}`).join(" ")}`;
+    const rows = call({ command, description: "build" })!
+      .render(40)
+      .map((line) => line.trimEnd());
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toBe("bash · build");
+    expect(visibleWidth(rows[1])).toBe(40);
+    expect(stripTerminalSequences(rows[1]).endsWith("…")).toBe(true);
   });
 
   it("marks a call with no description or command", () => {
-    const context = renderContext();
-    const component = bashTool.renderCall?.({ command: "", description: "" }, theme, context);
-    expect(renderLines(component)).toBe("bash · (no description)\n$ ...");
-    const unset = bashTool.renderCall?.({}, theme, context);
-    expect(renderLines(unset)).toBe("bash · (no description)\n$ ...");
-    bashTool.renderResult?.(
-      { content: [], details: undefined as never },
-      { expanded: false, isPartial: false },
-      theme,
-      context,
+    expect(renderLines(call({ command: "", description: "" }))).toBe(
+      "bash · (no description)\n$ ...",
     );
+    expect(renderLines(call({}))).toBe("bash · (no description)\n$ ...");
   });
 });
 
@@ -591,12 +592,7 @@ describe("renderResult", () => {
     exitCode: 0,
   };
 
-  function render(
-    details: BashDetails | undefined,
-    expanded = false,
-    state: Record<string, unknown> = {},
-    rowTheme: Theme = theme,
-  ) {
+  function render(details: BashDetails | undefined, expanded = false, rowTheme: Theme = theme) {
     const result = {
       content:
         details === undefined
@@ -608,9 +604,12 @@ describe("renderResult", () => {
       result,
       { expanded, isPartial: false },
       rowTheme,
-      renderContext({ state }),
+      renderContext(),
     );
   }
+
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, index) => `line ${index + 1}`).join("\n");
 
   it("shows text and no details as an error", () => {
     expect(renderLines(render(undefined)!)).toContain("boom");
@@ -630,37 +629,58 @@ describe("renderResult", () => {
     expect(renderLines(component)).toContain("bash failed");
   });
 
-  it("shows exit 0 and the preview, keeping the timer alive while partial", () => {
-    const state = { timer: setInterval(() => {}, 1000) };
-    const component = bashTool.renderResult?.(
-      { content: [], details: base },
-      { expanded: false, isPartial: true },
-      theme,
-      renderContext({ state }),
-    );
-    clearInterval(state.timer);
-    expect(renderLines(component)).toContain("exit 0 · 1.5s");
-    expect(renderLines(component)).toContain("one\ntwo");
+  it("names the exit code and the duration", () => {
+    expect(renderLines(render(base))).toContain("exit code 0 · 1.5s");
+    expect(renderLines(render({ ...base, exitCode: 2 }))).toContain("exit code 2 · 1.5s");
+    expect(renderLines(render({ ...base, exitCode: undefined }))).toContain("exit code ?");
   });
 
-  it("collapses everything but the last five lines", () => {
-    const lines = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`);
-    const component = render({ ...base, preview: lines.join("\n") });
-    const text = renderLines(component);
-    expect(text).toContain("... 3 earlier lines, ctrl+o to expand");
-    expect(text).toContain("line 4");
-    expect(text).not.toContain("line 3\n");
+  it("names the signal that killed the shell", () => {
+    const killed = render({ ...base, exitCode: 143, signal: "SIGTERM" });
+    expect(renderLines(killed)).toContain("exit code 143 (SIGTERM) · 1.5s");
+  });
+
+  it("marks an aborted command as aborted", () => {
+    const aborted: BashDetails = { ...base, status: "aborted" };
+    expect(renderLines(render(aborted))).toContain("aborted · 1.5s");
+  });
+
+  it("shows a short output whole", () => {
+    const text = renderLines(render({ ...base, preview: lines(3) }));
+    expect(text).toContain("line 1");
+    expect(text).toContain("line 3");
+    expect(text).not.toContain("between");
+  });
+
+  it("keeps the first and last line and counts what it hides", () => {
+    const text = renderLines(render({ ...base, preview: lines(8) }));
+    expect(text).toContain("line 1");
+    expect(text).toContain("line 8");
+    expect(text).toContain("⋮ 6 lines between");
+    expect(text).not.toContain("line 4");
+  });
+
+  it("adds the lines the preview itself omits to the count", () => {
+    const truncated = { ...base, preview: lines(5), truncated: true, omittedLines: 1200 };
+    expect(renderLines(render(truncated))).toContain("⋮ 1202 lines between");
+  });
+
+  it("marks a count it cannot know with a plus", () => {
+    const truncated = { ...base, preview: lines(5), truncated: true };
+    expect(renderLines(render(truncated))).toContain("⋮ 2+ lines between");
   });
 
   it("shows every line when expanded", () => {
-    const lines = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`);
-    const text = renderLines(render({ ...base, preview: lines.join("\n"), exitCode: 2 }, true));
-    expect(text).toContain("exit 2");
+    const text = renderLines(render({ ...base, preview: lines(8), exitCode: 2 }, true));
+    expect(text).toContain("exit code 2");
     expect(text).toContain("line 1");
+    expect(text).toContain("line 8");
+    expect(text).not.toContain("between");
   });
 
-  it("shows an unknown exit code as a question mark", () => {
-    expect(renderLines(render({ ...base, exitCode: undefined }))).toContain("exit ?");
+  it("shows the log path only when expanded", () => {
+    expect(renderLines(render(base, true))).toContain("log: /logs/1-x.log");
+    expect(renderLines(render(base))).not.toContain("log: /logs/1-x.log");
   });
 
   it("keeps the stop command visible and the log path behind the expanded view", () => {
@@ -669,43 +689,58 @@ describe("renderResult", () => {
       elapsedMs: 2000,
       logPath: "/logs/2-y.log",
       preview: "working",
-      pgid: 42,
       stopCommand: "kill -TERM -- -42",
     };
-    expect(renderLines(render(running))).toContain("still running · 2.0s · pgid 42");
+    expect(renderLines(render(running))).toContain("still running · 2.0s");
     expect(renderLines(render(running))).toContain("stop: kill -TERM -- -42");
     expect(renderLines(render(running))).not.toContain("log: /logs/2-y.log");
     expect(renderLines(render(running, true))).toContain("log: /logs/2-y.log");
   });
 
-  it("leaves out an unknown pgid and a running result without a stop command", () => {
+  it("draws the first line of a running command beside the last", () => {
+    const running: BashDetails = {
+      status: "running",
+      elapsedMs: 4100,
+      logPath: "/logs/4-run.log",
+      preview: "building chunk 1/4\nbuilding chunk 2/4\nbuilding chunk 3/4\nbuilding chunk 4/4",
+      stopCommand: "kill -TERM -- -42",
+    };
+    const text = renderLines(render(running));
+    expect(text).toContain("building chunk 1/4");
+    expect(text).toContain("⋮ 2 lines between");
+    expect(text).toContain("building chunk 4/4");
+  });
+
+  it("leaves out a running result without a stop command", () => {
     const running: BashDetails = {
       status: "running",
       elapsedMs: 2000,
       logPath: "/logs/3-z.log",
       preview: "",
     };
-    const text = renderLines(render({ ...running, status: "completed", exitCode: 0 }));
-    expect(text).toContain("exit 0 · 2.0s");
-    const rendered = bashTool.renderResult?.(
-      { content: [], details: running },
-      { expanded: false, isPartial: false },
-      theme,
-      renderContext(),
-    );
-    expect(renderLines(rendered)).toContain("still running · 2.0s");
-    expect(renderLines(rendered)).not.toContain("stop:");
+    const text = renderLines(render(running));
+    expect(text).toContain("still running · 2.0s");
+    expect(text).not.toContain("stop:");
+    expect(text.split("\n")).toHaveLength(1);
   });
 
-  it("shows the log path of a truncated completed result when expanded", () => {
-    const truncated = { ...base, truncated: true };
-    expect(renderLines(render(truncated, true))).toContain("log: /logs/1-x.log");
-    expect(renderLines(render(truncated, false))).not.toContain("log: /logs/1-x.log");
+  it("draws no body when the command printed nothing", () => {
+    expect(renderLines(render({ ...base, preview: "" }))).toBe("exit code 0 · 1.5s");
+  });
+
+  it("cuts an output line to the width the row is drawn at", () => {
+    const rows = render({ ...base, preview: `${"x".repeat(60)}\nlast` })!
+      .render(40)
+      .map((line) => line.trimEnd());
+    expect(rows).toHaveLength(3);
+    expect(visibleWidth(rows[1])).toBe(40);
+    expect(stripTerminalSequences(rows[1]).endsWith("…")).toBe(true);
+    expect(rows[2]).toBe("last");
   });
 
   it("keeps the colors the output wrote and the row color around them", () => {
     const text = renderLines(
-      render({ ...base, preview: "\x1b[31mred\x1b[0m plain" }, false, {}, coloredTheme),
+      render({ ...base, preview: "\x1b[31mred\x1b[0m plain" }, false, coloredTheme),
     );
     // The output's own color, its reset, and the row color re-applied behind the rest of the line.
     expect(text).toContain(`${RESET}${TOOL_OPEN}\x1b[31mred${RESET}${TOOL_OPEN} plain${RESET}`);
@@ -713,19 +748,25 @@ describe("renderResult", () => {
 
   it("starts every line of colored output in the row color", () => {
     const text = renderLines(
-      render({ ...base, preview: "\x1b[32mone\x1b[m\ntwo" }, true, {}, coloredTheme),
+      render({ ...base, preview: "\x1b[32mone\x1b[m\ntwo" }, true, coloredTheme),
     );
     const output = text.split("\n").filter((line) => line.includes("one") || line.includes("two"));
     expect(output).toHaveLength(2);
     for (const line of output) expect(line.startsWith(`${RESET}${TOOL_OPEN}`)).toBe(true);
   });
 
+  it("leaves the elision row in the row color rather than the output color", () => {
+    const text = renderLines(render({ ...base, preview: lines(8) }, false, coloredTheme));
+    const elision = text.split("\n").find((line) => line.includes("between"));
+    expect(elision).toBe("⋮ 6 lines between");
+  });
+
   it("skips lines that hold nothing but formatting", () => {
     const text = renderLines(
-      render({ ...base, preview: "\x1b[m\none\n\x1b[31m" }, false, {}, coloredTheme),
+      render({ ...base, preview: "\x1b[m\none\n\x1b[31m" }, false, coloredTheme),
     );
-    // The status line, the spacer, and the one line with text in it.
-    expect(text.split("\n")).toHaveLength(3);
+    // The status line and the one line with text in it.
+    expect(text.split("\n")).toHaveLength(2);
     expect(text).toContain("one");
   });
 
