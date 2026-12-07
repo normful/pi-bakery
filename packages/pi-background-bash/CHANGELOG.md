@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
 ### Changed
 
 - Logs live under `/tmp/pb/<session>/` rather than the system temp directory, and the session directory is eight hex characters of a hash instead of the whole session id, so a log path is 34 characters where it used to be 111: `/tmp/pb/7c1e4a02/3-check-build.log`. Every result that points at a log carries that path to the model, and every call the model writes with it repeats it, so the 44 characters of macOS's per-user `$TMPDIR` and the 28 of a UUIDv7 were the most expensive part of the answer. The directory is created `0700`, because `/tmp` is world-writable where `$TMPDIR` is private to the user. `PI_BASH_LOG_DIR` moves the root.
@@ -51,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A `bash` tool that runs each command in a clean subshell and, when it outlives `async_after_ms` (default 120000), leaves it running in its own process group and answers with the process-group id, the log path, `tail -f`, and the command that stops the group. A finished command answers with its exit code and a head-and-tail preview of the output, kept whole in a log file. Anything left running is stopped when the session ends.
 
 [Unreleased]: https://github.com/normful/pi-bakery/commits/main/packages/pi-background-bash
+[0.4.0]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.4.0
 [0.3.0]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.3.0
 [0.2.0]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.2.0
 [0.1.1]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.1.1
