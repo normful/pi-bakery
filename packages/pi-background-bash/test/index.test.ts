@@ -27,6 +27,22 @@ import extension, {
 } from "../src/index.js";
 import { killProcessGroup } from "../src/run.js";
 
+/**
+ * `highlightCode` colors against the process-wide Pi theme, which a test has not initialized, so the
+ * mock splits the command into its lines and records what the renderer asked it to color.
+ */
+const highlightCalls = vi.hoisted(() => [] as Array<{ code: string; lang?: string }>);
+vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    highlightCode: (code: string, lang?: string) => {
+      highlightCalls.push({ code, lang });
+      return code.split("\n");
+    },
+  };
+});
+
 /** SGR reset, as a command that turns color off writes it. */
 const RESET = "\x1b[0m";
 /** The tool-output color a painting theme opens. */
@@ -653,12 +669,12 @@ describe("renderCall", () => {
 
   it("shows the description and the command on one line each", () => {
     const component = call({ command: "ls -la", description: "  list   files " });
-    expect(renderLines(component)).toBe("bash · list files\n$ ls -la");
+    expect(renderLines(component)).toBe("bash · list files\nls -la");
   });
 
   it("counts the lines of a command written over several lines", () => {
     const component = call({ command: "for f in *.ts; do\n  echo $f\ndone", description: "loop" });
-    expect(renderLines(component)).toBe("bash · loop · 3 lines\n$ for f in *.ts; do echo $f done");
+    expect(renderLines(component)).toBe("bash · loop · 3 lines\nfor f in *.ts; do; echo $f; done");
   });
 
   it("keeps the lines the command was written with when expanded", () => {
@@ -667,7 +683,7 @@ describe("renderCall", () => {
       true,
     );
     expect(renderLines(component)).toBe(
-      "bash · loop · 3 lines\n$ for f in *.ts; do\n  echo $f\ndone",
+      "bash · loop · 3 lines\nfor f in *.ts; do\n  echo $f\ndone",
     );
   });
 
@@ -685,11 +701,39 @@ describe("renderCall", () => {
     expect(stripTerminalSequences(rows[1]).endsWith("…")).toBe(true);
   });
 
+  it("keeps a line a separator already continues free of a second one", () => {
+    const piped = call({ command: 'grep -rn "tick" src |\n  wc -l', description: "count" });
+    expect(renderLines(piped)).toBe('bash · count · 2 lines\ngrep -rn "tick" src | wc -l');
+  });
+
+  it("keeps a backslash continuation and drops the blank lines", () => {
+    const continued = call({ command: "echo one \\\n\n  two", description: "two" });
+    expect(renderLines(continued)).toBe("bash · two · 2 lines\necho one \\ two");
+  });
+
+  it("colors the command as bash, over the lines the row shows", () => {
+    highlightCalls.length = 0;
+    call({ command: "for f in *.ts; do\n  echo $f\ndone", description: "loop" }, true);
+    expect(highlightCalls).toEqual([{ code: "for f in *.ts; do\n  echo $f\ndone", lang: "bash" }]);
+  });
+
+  it("colors the one line a collapsed multi-line command is cut to", () => {
+    highlightCalls.length = 0;
+    call({ command: "for f in *.ts; do\n  echo $f\ndone", description: "loop" });
+    expect(highlightCalls).toEqual([{ code: "for f in *.ts; do; echo $f; done", lang: "bash" }]);
+  });
+
+  it("colors nothing when there is no command", () => {
+    highlightCalls.length = 0;
+    call({ command: "", description: "" });
+    expect(highlightCalls).toEqual([]);
+  });
+
   it("marks a call with no description or command", () => {
     expect(renderLines(call({ command: "", description: "" }))).toBe(
-      "bash · (no description)\n$ ...",
+      "bash · (no description)\n...",
     );
-    expect(renderLines(call({}))).toBe("bash · (no description)\n$ ...");
+    expect(renderLines(call({}))).toBe("bash · (no description)\n...");
   });
 });
 

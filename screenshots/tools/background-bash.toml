@@ -40,20 +40,25 @@ timeout = "60s"
 [[scene.step]]
 wait_stable = "3s"
 [[scene.step]]
-type = "Use the bash tool, with async_after_ms 2000, to run `echo starting the backup; sleep 600`."
+type = '''Use the bash tool three times, in order, one call each, with no commentary between them. (1) async_after_ms 2000, and write the command over four lines: for i in 1 2 3; do echo "tick $i"; sleep 300; done  (2) grep -rn "still running" packages/pi-background-bash/src  (3) cat packages/pi-background-bash/dist/index.js  Then reply with one short sentence.'''
 [[scene.step]]
 key = "enter"
 [[scene.step]]
 wait_text = "still running"
 timeout = "120s"
 [[scene.step]]
-wait_stable = "4s"
+wait_text = "No such file"
+timeout = "120s"
+[[scene.step]]
+wait_stable = "5s"
 [[scene.step]]
 shot = "background-bash"
-# From the typed prompt through the tool row: the prompt is the half of the exchange the
-# row title does not show. The model's reasoning comes along because it sits in those rows,
-# and it measured 1 to 5 lines; eight would push the stop command out. The reply is left
-# out, since it repeats the stop command the row already prints.
-crop = { x = 0, y = 0, width = 100, height = 20 }
+# From the typed prompt through three rows: one still running a four-line loop, one that
+# finished with more output than fits, one that failed. Three calls plus the reasoning between
+# them overflow the 40 rows, so the prompt scrolls off and the frame starts at the first line
+# the model writes. 48 rows keeps the prompt but breaks the capture: the transcript renders in
+# the top quarter and the rest comes back flat grey. The reasoning after the last call is what
+# sets the height here: the rows end around row 22, and the crop stops above that line.
+crop = { x = 0, y = 0, width = 100, height = 26 }
 [[scene.step]]
 key = "ctrl-c"

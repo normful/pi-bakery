@@ -69,6 +69,9 @@ message; this seeds one instead of paying for a model call.
   session store.
 - **`size = "100x40"`** — at 30 rows the turn overflowed and the typed prompt
   scrolled off the top, which is exactly the row the wider crop is there to show.
+  Three calls scroll it off at 40 too, which the current frame accepts. Raising
+  the grid to 48 to keep the prompt is not the fix: that run came back with the
+  transcript in the top quarter and the rest of the grid flat grey.
 
 ## Verification
 
@@ -76,11 +79,17 @@ message; this seeds one instead of paying for a model call.
 
 Expect 1744x904, 2064x864, 2064x1264 and 2264x864. Three traps:
 
-- `--no-extensions` looks like the clean way to keep startup warnings out of the
-  transcript. It was tried for background-bash: the model still resolved (that
-  provider is built in), but pi printed five "No models match pattern" warnings
-  for the other configured models and dropped the machine's statusline for the
-  built-in one. Don't.
+- `--no-extensions` (and its short form `-ne`) looks like the clean way to keep
+  startup warnings out of the transcript. It was tried for background-bash: the
+  model still resolved (that provider is built in), but pi printed five "No
+  models match pattern" warnings for the other configured models and dropped the
+  machine's statusline for the built-in one. Don't.
+- The bash scene needs `npm:@normful/pi-background-bash` to stay out of
+  `~/.pi/agent`. While it is installed, its copy registers `bash` and the scene's
+  `-e` copy of the same source dies with `Tool "bash" conflicts with …`, so the
+  run produces no row. `-ne` is not the fix (above); uninstall the package, or
+  point the scene at a copy of the agent dir whose `settings.json` and
+  `settings-extensions.json` leave that one package out.
 - The socrates crop is anchored to the grid, not to the picker, so a re-run whose
   answer is longer or shorter moves the question block. Check the name of the
   selected option and the question before keeping the frame, and adjust `y`.

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A command written over several lines is joined into the one row the collapsed call shows with `;` between the lines that need one, so that row is still a command a shell would run: `for i in 1 2 3; do; echo "tick $i"; sleep 300; done`. The lines used to be joined with a bare space, which dropped every separator and left the four-line loop reading `for i in 1 2 3; do echo "tick $i" sleep 300 done`. A line that ends in `|`, `&&`, `\` or `;` already continues the command, so it takes a space instead.
+- A row colors its command as shell rather than muting it, and no longer puts a `$ ` prompt in front. Keywords, builtins, strings and variables take the theme's syntax colors, the same ones the host gives a file it reads or writes, so a loop or a pipeline reads as what it does. The `$ ` is gone because the row's own title already says `bash`, and a transcript prompt in front of a command the model wrote read as if a shell had echoed it.
+
 ## [0.2.0] - 2026-12-07
 
 ### Changed

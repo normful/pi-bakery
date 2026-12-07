@@ -12,6 +12,7 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
   getShellConfig,
+  highlightCode,
   SHELL_COMMAND_ENV_VAR,
   type Theme,
   type ThemeBg,
@@ -328,13 +329,13 @@ export const bashTool = defineTool<typeof parameters, BashDetails>({
     const commandLines = command.split("\n").filter((line) => line.trim().length > 0);
     const badge = commandLines.length > 1 ? ` \u00b7 ${commandLines.length} lines` : "";
     // Collapsed, the whole command is one row; expanded, it keeps the lines it was written with.
-    const written = context.expanded ? commandLines : [oneLine(command)];
-    const rows = written.every((line) => line.length === 0) ? ["..."] : written;
+    const written = context.expanded ? commandLines : [oneCommand(command)];
+    // highlight.js colors a keyword, a string, a variable, so the row reads as the shell it ran.
+    const rows = written.every((line) => line.length === 0)
+      ? ["..."]
+      : highlightCode(written.join("\n"), "bash");
     frame.setText(
-      [
-        theme.fg("toolTitle", theme.bold(`bash \u00b7 ${description}${badge}`)),
-        ...rows.map((line, index) => theme.fg("muted", index === 0 ? `$ ${line}` : line)),
-      ].join("\n"),
+      [theme.fg("toolTitle", theme.bold(`bash \u00b7 ${description}${badge}`)), ...rows].join("\n"),
     );
     return frame;
   },
@@ -793,6 +794,31 @@ function duration(elapsedMs: number): string {
 
 function oneLine(value: string | undefined): string {
   return (value ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** A line whose end already continues the command, so the next line needs no separator. */
+const CONTINUES = /(\\|\||&&|\|\||;)$/;
+
+/**
+ * The command on one row, for the collapsed call. Lines that end in nothing keep a `;` between
+ * them, so the row still reads as a command a shell would run: a loop written over four lines
+ * shows `for i in 1 2 3; do; echo "tick $i"; sleep 300; done` rather than the same words with the
+ * separators dropped.
+ */
+function oneCommand(command: string): string {
+  const lines = command
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return lines
+    .reduce(
+      (joined, line, index) =>
+        index === 0 || CONTINUES.test(lines[index - 1] ?? "")
+          ? `${joined} ${line}`
+          : `${joined}; ${line}`,
+      "",
+    )
+    .trim();
 }
 
 function getText(result: { content: Array<{ type: string; text?: string }> }): string {
