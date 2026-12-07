@@ -1,0 +1,40 @@
+{
+  "name": "@normful/pi-read-media-tool",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Pi tool for reading media files (not yet implemented)",
+  "keywords": [
+    "media",
+    "pi",
+    "pi-coding-agent",
+    "pi-extension",
+    "pi-package"
+  ],
+  "bugs": {
+    "url": "https://github.com/normful/pi-bakery/issues"
+  },
+  "license": "MIT",
+  "author": "Norman Sue",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/normful/pi-bakery.git",
+    "directory": "packages/pi-read-media-tool"
+  },
+  "type": "module",
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vite-plus": "^1.3.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "image": "https://media.githubusercontent.com/media/normful/pi-bakery/main/screenshots/read-media-tool.png"
+  }
+}
