@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A row that succeeded says nothing about its exit code: it reads `1.5s` alone, and the duration now comes first, so a failed call reads `1.5s · exit code 2` and a slow one `2m 3s · still running`. Durations are padded to one width, so the words of a column of rows line up under each other, and the model's progress text gets the same wording.
+- A call still running keeps a neutral background instead of taking the success green the moment it returns, since the row now draws its own box rather than letting the host pick one of three from whether the result is still streaming. `still running` is accent-colored rather than a warning, and an aborted call's words are red to match its background, so no row wears words and a background that disagree.
+- A call that ran past a minute shows `2m 3s` and `1h 12m` instead of a duration in seconds that keeps growing (`123.4s`).
+
 ### Fixed
 
+- A row restored from an earlier session, which carries no exit code, shows `exit code ?` in the muted color on a neutral background instead of claiming a failure it cannot know.
 - A row's color and background now survive the codes that drop them to the terminal default. `chalk` and `kleur` close a color with `39` and a background with `49` rather than with a full reset, which the row did not recognise, so the rest of the line was drawn in the terminal's own colors instead of the row's. A reset that carries more than the reset — `\x1b[0;1m` — now keeps the rest of what the output asked for instead of losing it along with the reset.
 
 ## [0.2.0] - 2026-12-07

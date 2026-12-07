@@ -39,6 +39,16 @@ const theme = {
   fg: (_color: string, text: string) => text,
   getFgAnsi: () => "",
   getBgAnsi: () => "",
+  bg: (_color: string, text: string) => text,
+  bold: (text: string) => text,
+} as unknown as Theme;
+
+/** Fake theme whose background is a readable marker, so a test can see which tint a line wears. */
+const tintedTheme = {
+  fg: (_color: string, text: string) => text,
+  getFgAnsi: () => TOOL_OPEN,
+  getBgAnsi: (color: string) => `[${color}]`,
+  bg: (color: string, text: string) => `[${color}]${text}`,
   bold: (text: string) => text,
 } as unknown as Theme;
 
@@ -47,6 +57,7 @@ const coloredTheme = {
   fg: (_color: string, text: string) => text,
   getFgAnsi: () => TOOL_OPEN,
   getBgAnsi: () => TOOL_BG,
+  bg: (_color: string, text: string) => text,
   bold: (text: string) => text,
 } as unknown as Theme;
 
@@ -109,12 +120,20 @@ async function gone(pid: number, timeoutMs = 5000): Promise<boolean> {
   return false;
 }
 
-function renderLines(component: Component | undefined): string {
+/**
+ * The rows of a region without the row it now draws itself: the blank rows above and below, and the
+ * horizontal inset, are the frame's, so a test can read the content on its own.
+ */
+function regionLines(component: Component | undefined, width = 80, inset = 1): string[] {
   if (!component) throw new Error("nothing was rendered");
-  return component
-    .render(80)
-    .map((line) => line.trimEnd())
-    .join("\n");
+  const lines = component.render(width).map((line) => line.trimEnd());
+  while (lines.length > 0 && lines[0] === "") lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines.map((line) => line.slice(inset));
+}
+
+function renderLines(component: Component | undefined, width = 80): string {
+  return regionLines(component, width).join("\n");
 }
 
 /** Each test gets its own `$TMPDIR`, so the logs a call writes leave nothing behind. */
@@ -544,6 +563,75 @@ describe.skipIf(process.platform === "win32")("execute", () => {
   });
 });
 
+describe("row frame", () => {
+  const base: BashDetails = {
+    status: "completed",
+    elapsedMs: 1500,
+    logPath: "/logs/1-x.log",
+    preview: "one",
+    exitCode: 0,
+  };
+
+  const detailsFor = (details: BashDetails) => ({ ...details });
+
+  const result = (
+    details: BashDetails,
+    state: Record<string, unknown>,
+    outputPad = 1,
+    rowTheme: Theme = theme,
+  ) =>
+    bashTool.renderResult?.(
+      { content: [{ type: "text" as const, text: "" }], details: detailsFor(details) as never },
+      { expanded: false, isPartial: false },
+      rowTheme,
+      renderContext({ state, outputPad }),
+    );
+
+  it("draws its own box, since the host draws none for a self-framed row", () => {
+    expect(bashTool.renderShell).toBe("self");
+  });
+
+  it("insets the row and closes it with a blank row of its own", () => {
+    const lines = result({ ...base, preview: "" }, {})!.render(20);
+
+    // The status line, inset by the row's padding, then one full-width blank row below it.
+    expect(lines).toHaveLength(2);
+    expect(lines[0].trimEnd()).toBe(" 1.5s");
+    expect(visibleWidth(lines[1])).toBe(20);
+    expect(lines[1].trim()).toBe("");
+  });
+
+  it("insets the row by the padding the caller asked for", () => {
+    const lines = result({ ...base, preview: "" }, {}, 3)!.render(20);
+    expect(lines[0].trimEnd()).toBe("   1.5s");
+  });
+
+  it("tints the blank row it closes with", () => {
+    const lines = result(base, {}, 1, tintedTheme)!.render(20);
+    expect(lines.at(-1)).toContain("[toolSuccessBg]");
+  });
+
+  it("gives the call half the background its result turned out to need", () => {
+    const state: Record<string, unknown> = {};
+    const renderCall = bashTool.renderCall;
+    if (!renderCall) throw new Error("the tool has no call renderer");
+    const call = renderCall(
+      { command: "ls", description: "list" },
+      tintedTheme,
+      renderContext({ state }),
+    );
+
+    // Before a result arrives the call is all there is, and it can only be running.
+    expect(call.render(40).join("\n")).toContain("[toolPendingBg]");
+
+    result(base, state);
+    expect(call.render(40).join("\n")).toContain("[toolSuccessBg]");
+
+    result({ ...base, exitCode: 2 }, state);
+    expect(call.render(40).join("\n")).toContain("[toolErrorBg]");
+  });
+});
+
 describe("renderCall", () => {
   const call = (args: Record<string, unknown>, expanded = false) =>
     bashTool.renderCall?.(args, theme, renderContext({ expanded }));
@@ -570,9 +658,12 @@ describe("renderCall", () => {
 
   it("cuts a long command to the width the row is drawn at", () => {
     const command = `npm run build -- ${Array.from({ length: 20 }, (_, i) => `--flag-${i}`).join(" ")}`;
-    const rows = call({ command, description: "build" })!
-      .render(40)
-      .map((line) => line.trimEnd());
+    const component = bashTool.renderCall?.(
+      { command, description: "build" },
+      theme,
+      renderContext({ expanded: false, outputPad: 0 }),
+    );
+    const rows = regionLines(component, 40, 0);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toBe("bash · build");
     expect(visibleWidth(rows[1])).toBe(40);
@@ -633,20 +724,37 @@ describe("renderResult", () => {
     expect(renderLines(component)).toContain("bash failed");
   });
 
-  it("names the exit code and the duration", () => {
-    expect(renderLines(render(base))).toContain("exit code 0 · 1.5s");
-    expect(renderLines(render({ ...base, exitCode: 2 }))).toContain("exit code 2 · 1.5s");
-    expect(renderLines(render({ ...base, exitCode: undefined }))).toContain("exit code ?");
+  it("says nothing but the duration for a clean exit", () => {
+    expect(regionLines(render(base))[0]).toBe("1.5s");
+    expect(renderLines(render({ ...base, preview: "" }))).toBe("1.5s");
+  });
+
+  it("names a failing exit code after the duration", () => {
+    // The duration is padded to one width so a column of rows lines its words up.
+    expect(renderLines(render({ ...base, exitCode: 2 }))).toContain("   1.5s · exit code 2");
+  });
+
+  it("marks an exit code it does not know as unknown rather than as a failure", () => {
+    expect(renderLines(render({ ...base, exitCode: undefined }))).toContain(
+      "   1.5s · exit code ?",
+    );
+  });
+
+  it("grows the duration past a minute", () => {
+    const minutes = render({ ...base, elapsedMs: 123_400, exitCode: 2 });
+    expect(renderLines(minutes)).toContain("2m 3s · exit code 2");
+    const hours = render({ ...base, elapsedMs: 4_320_000, exitCode: 2 });
+    expect(renderLines(hours)).toContain("1h 12m · exit code 2");
   });
 
   it("names the signal that killed the shell", () => {
     const killed = render({ ...base, exitCode: 143, signal: "SIGTERM" });
-    expect(renderLines(killed)).toContain("exit code 143 (SIGTERM) · 1.5s");
+    expect(renderLines(killed)).toContain("1.5s · exit code 143 (SIGTERM)");
   });
 
   it("marks an aborted command as aborted", () => {
     const aborted: BashDetails = { ...base, status: "aborted" };
-    expect(renderLines(render(aborted))).toContain("aborted · 1.5s");
+    expect(renderLines(render(aborted))).toContain("1.5s · aborted");
   });
 
   it("shows a short output whole", () => {
@@ -695,7 +803,7 @@ describe("renderResult", () => {
       preview: "working",
       stopCommand: "kill -TERM -- -42",
     };
-    expect(renderLines(render(running))).toContain("still running · 2.0s");
+    expect(renderLines(render(running))).toContain("2.0s · still running");
     expect(renderLines(render(running))).toContain("stop: kill -TERM -- -42");
     expect(renderLines(render(running))).not.toContain("log: /logs/2-y.log");
     expect(renderLines(render(running, true))).toContain("log: /logs/2-y.log");
@@ -723,21 +831,19 @@ describe("renderResult", () => {
       preview: "",
     };
     const text = renderLines(render(running));
-    expect(text).toContain("still running · 2.0s");
+    expect(text).toContain("2.0s · still running");
     expect(text).not.toContain("stop:");
     expect(text.split("\n")).toHaveLength(1);
   });
 
   it("draws no body when the command printed nothing", () => {
-    expect(renderLines(render({ ...base, preview: "" }))).toBe("exit code 0 · 1.5s");
+    expect(regionLines(render({ ...base, preview: "" }))).toHaveLength(1);
   });
 
   it("cuts an output line to the width the row is drawn at", () => {
-    const rows = render({ ...base, preview: `${"x".repeat(60)}\nlast` })!
-      .render(40)
-      .map((line) => line.trimEnd());
+    const rows = regionLines(render({ ...base, preview: `${"x".repeat(60)}\nlast` }), 40);
     expect(rows).toHaveLength(3);
-    expect(visibleWidth(rows[1])).toBe(40);
+    expect(visibleWidth(rows[1])).toBe(38);
     expect(stripTerminalSequences(rows[1]).endsWith("…")).toBe(true);
     expect(rows[2]).toBe("last");
   });
@@ -812,26 +918,72 @@ describe("renderResult", () => {
     expect(text).toContain(`${RESET}${TOOL_BG}${TOOL_OPEN}\x1b[1mbold`);
   });
 
-  it("tints the output with the background of the state the row is in", () => {
-    const tinted = {
-      fg: (_color: string, text: string) => text,
-      getFgAnsi: () => TOOL_OPEN,
-      getBgAnsi: (color: string) => `[${color}]`,
-      bold: (text: string) => text,
-    } as unknown as Theme;
+  it("tints the row with the background of the state it is in", () => {
     const painted = (details: BashDetails, isError = false, isPartial = false) => {
       const component = bashTool.renderResult?.(
         { content: [{ type: "text" as const, text: "" }], details: details as never },
         { expanded: false, isPartial },
-        tinted,
+        tintedTheme,
         renderContext({ isError }),
       );
-      return renderLines(component);
+      // The frame's own tint and the output's are both in the lines, so the whole render is read.
+      return component!.render(60).join("\n");
     };
 
     expect(painted(base)).toContain("[toolSuccessBg]");
     expect(painted({ ...base, exitCode: 1 }, true)).toContain("[toolErrorBg]");
     expect(painted({ ...base, status: "running" }, false, true)).toContain("[toolPendingBg]");
+    // A call left running is not a success, however the host settled it.
+    expect(painted({ ...base, status: "running" }, false, false)).toContain("[toolPendingBg]");
+    expect(painted({ ...base, status: "running" }, false, false)).not.toContain("[toolSuccessBg]");
+    expect(painted({ ...base, status: "aborted" }, true)).toContain("[toolErrorBg]");
+    // An exit code no result carries says neither success nor failure.
+    expect(painted({ ...base, exitCode: undefined })).toContain("[toolPendingBg]");
+  });
+
+  it("paints the state words by what the state is", () => {
+    const seen: Array<[string, string]> = [];
+    const capturing = {
+      fg: (color: string, text: string) => {
+        seen.push([color, text]);
+        return text;
+      },
+      getFgAnsi: () => "",
+      getBgAnsi: () => "",
+      bg: (_color: string, text: string) => text,
+      bold: (text: string) => text,
+    } as unknown as Theme;
+    const words = (details: BashDetails) => {
+      seen.length = 0;
+      bashTool
+        .renderResult?.(
+          { content: [{ type: "text" as const, text: "" }], details: details as never },
+          { expanded: false, isPartial: false },
+          capturing,
+          renderContext(),
+        )!
+        .render(80);
+      return seen;
+    };
+
+    expect(words({ ...base, status: "running" })).toContainEqual(["accent", "still running"]);
+    expect(words({ ...base, status: "aborted" })).toContainEqual(["error", "aborted"]);
+    expect(words({ ...base, exitCode: 2 })).toContainEqual(["error", "exit code 2"]);
+    expect(words({ ...base, exitCode: undefined })).toContainEqual(["muted", "exit code ?"]);
+    // A clean exit says nothing about its code: the row's background carries the success.
+    expect(words(base).some(([, text]) => text.includes("exit code"))).toBe(false);
+  });
+
+  it("lines the state words of a column of rows up", () => {
+    const first = (details: BashDetails) => regionLines(render(details))[0];
+    expect(first({ ...base, exitCode: 2 })).toMatch(/^ {3}1\.5s · exit code 2$/);
+    expect(first({ ...base, elapsedMs: 123_400, exitCode: 2 })).toMatch(
+      /^ {2}2m 3s · exit code 2$/,
+    );
+    expect(first({ ...base, elapsedMs: 3_599_000, exitCode: 2 })).toMatch(
+      /^59m 59s · exit code 2$/,
+    );
+    expect(first(base)).toBe("1.5s");
   });
 
   it("leaves the elision row in the row color rather than the output color", () => {

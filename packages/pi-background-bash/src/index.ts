@@ -15,8 +15,16 @@ import {
   SHELL_COMMAND_ENV_VAR,
   type Theme,
   type ThemeBg,
+  type ThemeColor,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Container, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import {
+  Box,
+  type Component,
+  Container,
+  Spacer,
+  Text,
+  truncateToWidth,
+} from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import {
   formatPreview,
@@ -40,6 +48,8 @@ const PREVIEW_INTERVAL_MS = 1000;
 const BOOKENDS_MAX_LINES = 3;
 /** The cut mark of a line too long for the row. */
 const ELLIPSIS = "…";
+/** The width a row's duration is padded to, so a column of rows lines its state words up. */
+const DURATION_WIDTH = 7;
 
 /** Model-facing text, kept short: it rides along on every request of the session. */
 export const BASH_DESCRIPTION =
@@ -126,6 +136,102 @@ export interface BashDetails {
   stopCommand?: string;
 }
 
+/**
+ * The paint the two halves of a tool row share. The result decides the background and the call half
+ * reads it when it is drawn, because a row is laid out call first and result second.
+ */
+interface RowPaint {
+  background?: ThemeBg;
+}
+
+/** The paint a tool row was given, with a background to wear until its result says otherwise. */
+function rowPaint(state: RowPaint | undefined): RowPaint {
+  const paint = state ?? {};
+  paint.background ??= NEUTRAL_BACKGROUND;
+  return paint;
+}
+
+/** The row's horizontal inset, as the caller configured it. */
+function paddingX(context: { outputPad?: number }): number {
+  return context.outputPad ?? 1;
+}
+
+/** The tint the row wears, resolved when it is drawn so the call half follows a later result. */
+function rowTint(theme: Theme, paint: RowPaint): (text: string) => string {
+  return (text) => theme.bg(paint.background ?? NEUTRAL_BACKGROUND, text);
+}
+
+/** A blank row of a tool row: full width, and tinted like the rest of it. */
+class TintRow implements Component {
+  private readonly theme: Theme;
+  private readonly paint: RowPaint;
+
+  constructor(theme: Theme, paint: RowPaint) {
+    this.theme = theme;
+    this.paint = paint;
+  }
+
+  render(width: number): string[] {
+    return [rowTint(this.theme, this.paint)(" ".repeat(Math.max(0, width)))];
+  }
+
+  invalidate(): void {}
+}
+
+/** The call half of a tool row: one blank row, then the command, inset and tinted. */
+class CallFrame implements Component {
+  private readonly rows = new ClippedRows();
+  private readonly frame = new Container();
+
+  constructor(theme: Theme, paint: RowPaint, padding: number) {
+    const box = new Box(padding, 0, rowTint(theme, paint));
+    box.addChild(this.rows);
+    this.frame.addChild(new TintRow(theme, paint));
+    this.frame.addChild(box);
+  }
+
+  setText(text: string): void {
+    this.rows.setText(text);
+  }
+
+  render(width: number): string[] {
+    return [...this.frame.render(width)];
+  }
+
+  invalidate(): void {
+    this.frame.invalidate();
+  }
+}
+
+/** The result half of a tool row: its lines inset and tinted, then one blank row. */
+class ResultFrame implements Component {
+  private readonly body = new Container();
+  private readonly frame = new Container();
+
+  constructor(theme: Theme, paint: RowPaint, padding: number) {
+    const box = new Box(padding, 0, rowTint(theme, paint));
+    box.addChild(this.body);
+    this.frame.addChild(box);
+    this.frame.addChild(new TintRow(theme, paint));
+  }
+
+  clear(): void {
+    this.body.clear();
+  }
+
+  addChild(component: Component): void {
+    this.body.addChild(component);
+  }
+
+  render(width: number): string[] {
+    return [...this.frame.render(width)];
+  }
+
+  invalidate(): void {
+    this.frame.invalidate();
+  }
+}
+
 export const bashTool = defineTool<typeof parameters, BashDetails>({
   name: "bash",
   label: "bash",
@@ -134,6 +240,9 @@ export const bashTool = defineTool<typeof parameters, BashDetails>({
   promptGuidelines: PROMPT_GUIDELINES,
   parameters,
   outputSchema,
+  // The row draws its own box: the host picks one of three backgrounds from `isPartial` and
+  // `isError` alone, and a call left running is neither still streaming nor an error.
+  renderShell: "self",
 
   async execute(_toolCallId, params, signal, onUpdate, ctx) {
     const startedAt = performance.now();
@@ -164,8 +273,8 @@ export const bashTool = defineTool<typeof parameters, BashDetails>({
               {
                 type: "text",
                 text: live
-                  ? `running for ${seconds(elapsedMs)}\n\n${stripFormatting(live)}`
-                  : `running for ${seconds(elapsedMs)}`,
+                  ? `running for ${duration(elapsedMs)}\n\n${stripFormatting(live)}`
+                  : `running for ${duration(elapsedMs)}`,
               },
             ],
             details: { status: "running", elapsedMs, logPath, preview: rowPreview(preview), live },
@@ -212,6 +321,10 @@ export const bashTool = defineTool<typeof parameters, BashDetails>({
   },
 
   renderCall(args, theme, context) {
+    const paint = rowPaint(context.state as RowPaint | undefined);
+    const frame =
+      (context.lastComponent as CallFrame | undefined) ??
+      new CallFrame(theme, paint, paddingX(context));
     const description = oneLine(args?.description) || "(no description)";
     const command = args?.command ?? "";
     const commandLines = command.split("\n").filter((line) => line.trim().length > 0);
@@ -219,37 +332,44 @@ export const bashTool = defineTool<typeof parameters, BashDetails>({
     // Collapsed, the whole command is one row; expanded, it keeps the lines it was written with.
     const written = context.expanded ? commandLines : [oneLine(command)];
     const rows = written.every((line) => line.length === 0) ? ["..."] : written;
-    const component = (context.lastComponent as ClippedRows | undefined) ?? new ClippedRows();
-    component.setText(
+    frame.setText(
       [
         theme.fg("toolTitle", theme.bold(`bash \u00b7 ${description}${badge}`)),
         ...rows.map((line, index) => theme.fg("muted", index === 0 ? `$ ${line}` : line)),
       ].join("\n"),
     );
-    return component;
+    return frame;
   },
 
   renderResult(result, options, theme, context) {
-    const container = (context.lastComponent as Container | undefined) ?? new Container();
-    container.clear();
+    const paint = rowPaint(context.state as RowPaint | undefined);
+    const frame =
+      (context.lastComponent as ResultFrame | undefined) ??
+      new ResultFrame(theme, paint, paddingX(context));
+    frame.clear();
 
     const details = result.details;
     if (!details) {
+      // Without a result the row has no state to show: whatever text arrived is all there is.
+      paint.background = context.isError ? "toolErrorBg" : "toolSuccessBg";
       const text = getText(result);
-      container.addChild(new Text(theme.fg("error", text || "bash failed"), 0, 0));
-      return container;
+      frame.addChild(new Text(theme.fg("error", text || "bash failed"), 0, 0));
+      return frame;
     }
 
-    container.addChild(new Text(statusLine(details, theme), 0, 0));
+    const status = rowStatus(details);
+    paint.background = status.background;
+    frame.addChild(new Text(statusLine(details, status, theme), 0, 0));
 
-    const background = rowBackground(options, context.isError);
     const lines = rowLines(details.preview);
     if (lines.length > 0) {
       if (options.expanded) {
-        container.addChild(new Spacer(1));
-        container.addChild(new Text(paintOutput(theme, lines.join("\n"), background), 0, 0));
+        frame.addChild(new Spacer(1));
+        frame.addChild(new Text(paintOutput(theme, lines.join("\n"), status.background), 0, 0));
       } else {
-        container.addChild(new OutputRows(collapsedRows(details, lines, theme), theme, background));
+        frame.addChild(
+          new OutputRows(collapsedRows(details, lines, theme), theme, status.background),
+        );
       }
     }
 
@@ -260,10 +380,10 @@ export const bashTool = defineTool<typeof parameters, BashDetails>({
     if (details.status === "running" && details.stopCommand)
       footer.push(`stop: ${details.stopCommand}`);
     if (footer.length > 0)
-      container.addChild(
+      frame.addChild(
         new Text(`${options.expanded ? "\n" : ""}${theme.fg("muted", footer.join("\n"))}`, 0, 0),
       );
-    return container;
+    return frame;
   },
 });
 
@@ -298,7 +418,7 @@ function completedResult(
     ...(preview.truncated ? { tail_command: tailCommand } : {}),
   };
   const status = [
-    `exit ${exitCode} in ${seconds(elapsedMs)}${signal === undefined ? "" : ` (${signal})`}`,
+    `exit ${exitCode} in ${duration(elapsedMs)}${signal === undefined ? "" : ` (${signal})`}`,
     "",
     modelPreview(preview),
     ...(preview.truncated ? ["", `log: ${logPath}`, `tail: ${tailCommand}`] : []),
@@ -344,7 +464,7 @@ function runningResult(
     tail_command: tailCommand,
   };
   const text = [
-    `still running after ${seconds(elapsedMs)} (pgid ${pgid})`,
+    `still running after ${duration(elapsedMs)} (pgid ${pgid})`,
     "",
     modelPreview(preview),
     "",
@@ -370,7 +490,7 @@ function abortedResult(
   logPath: string,
   elapsedMs: number,
 ) {
-  const text = `Command aborted after ${seconds(elapsedMs)}\n\n${modelPreview(preview)}`;
+  const text = `Command aborted after ${duration(elapsedMs)}\n\n${modelPreview(preview)}`;
   const details: BashDetails = {
     status: "aborted",
     elapsedMs,
@@ -382,16 +502,47 @@ function abortedResult(
   return { content: [{ type: "text" as const, text }], details, isError: true };
 }
 
-function statusLine(details: BashDetails, theme: Theme): string {
-  const elapsed = theme.fg("muted", `· ${seconds(details.elapsedMs)}`);
-  if (details.status === "aborted") return `${theme.fg("warning", "aborted")} ${elapsed}`;
-  if (details.status === "running") return `${theme.fg("warning", "still running")} ${elapsed}`;
+/** The background a row wears when neither a clean exit nor a failure is what it has to say. */
+const NEUTRAL_BACKGROUND: ThemeBg = "toolPendingBg";
+
+/** What a row says about a call: the state words, that word's color, and the background it wears. */
+interface RowStatus {
+  /** The state words, absent when the duration alone carries the row: a clean exit needs none. */
+  text?: string;
+  /** The words' color, when there are any. */
+  color?: ThemeColor;
+  background: ThemeBg;
+}
+
+/**
+ * What a row says about a call, and the background that says it. A clean exit says nothing but the
+ * duration, because the row's own background already carries the success. Every other state names
+ * itself, and the background follows, so no row can show words and background from two rules.
+ */
+function rowStatus(details: BashDetails): RowStatus {
+  if (details.status === "running")
+    return { text: "still running", color: "accent", background: NEUTRAL_BACKGROUND };
+  if (details.status === "aborted")
+    return { text: "aborted", color: "error", background: "toolErrorBg" };
+  if (details.exitCode === 0 && details.signal === undefined)
+    return { background: "toolSuccessBg" };
   const signal = details.signal === undefined ? "" : ` (${details.signal})`;
-  const code = theme.fg(
-    details.exitCode === 0 && details.signal === undefined ? "success" : "error",
-    `exit code ${details.exitCode ?? "?"}${signal}`,
-  );
-  return `${code} ${elapsed}`;
+  const text = `exit code ${details.exitCode ?? "?"}${signal}`;
+  // A row restored from an older session carries no exit code, and an unknown code is not a failure.
+  if (details.exitCode === undefined)
+    return { text, color: "muted", background: NEUTRAL_BACKGROUND };
+  return { text, color: "error", background: "toolErrorBg" };
+}
+
+/** The row's first line: how long the call took, then what happened when something did. */
+function statusLine(details: BashDetails, status: RowStatus, theme: Theme): string {
+  const elapsed = duration(details.elapsedMs);
+  if (status.text === undefined) return theme.fg("muted", elapsed);
+  // One width for every duration, so the words of a column of rows line up under each other. The
+  // padding stays unpainted: it is the row's background, not part of the duration.
+  const pad = " ".repeat(Math.max(0, DURATION_WIDTH - elapsed.length));
+  const words = theme.fg(status.color ?? "muted", status.text);
+  return `${pad}${theme.fg("muted", elapsed)} ${theme.fg("muted", "·")} ${words}`;
 }
 
 /**
@@ -504,12 +655,6 @@ function lastSegment(line: string): string {
     if (segment.length > 0) return segment;
   }
   return "";
-}
-
-/** The background the host draws behind a tool row, by the state the row is in. */
-function rowBackground(options: { isPartial: boolean }, isError: boolean): ThemeBg {
-  if (options.isPartial) return "toolPendingBg";
-  return isError ? "toolErrorBg" : "toolSuccessBg";
 }
 
 /** The escape that opens a background token, or nothing for a theme that does not name it. */
@@ -633,8 +778,15 @@ function quotePath(path: string): string {
   return `'${path.replaceAll("'", "'\\''")}'`;
 }
 
-function seconds(elapsedMs: number): string {
-  return `${(elapsedMs / 1000).toFixed(1)}s`;
+/**
+ * How long a call took: tenths of a second under a minute, then whole seconds, then minutes, so no
+ * duration grows wider than `DURATION_WIDTH` before it turns to hours.
+ */
+function duration(elapsedMs: number): string {
+  const total = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (elapsedMs < 60_000) return `${(Math.max(0, elapsedMs) / 1000).toFixed(1)}s`;
+  if (total < 3_600) return `${Math.floor(total / 60)}m ${total % 60}s`;
+  return `${Math.floor(total / 3_600)}h ${Math.floor((total % 3_600) / 60)}m`;
 }
 
 function oneLine(value: string | undefined): string {
