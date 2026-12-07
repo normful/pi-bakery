@@ -24,6 +24,8 @@ The extension registers a `bash` tool, which replaces Pi's built-in one.
 
 A command that finishes inside the window returns `exit <code>` and its output: the first 400 and last 400 lines, 50KB at most, with the number of lines left out. The complete output stays in a log file.
 
+Logs live in `/tmp/pb/<session>/`, or `%TEMP%\pb\<session>\` on Windows; set `PI_BASH_LOG_DIR` to put them somewhere else.
+
 A command still running at the deadline returns `still running` with three commands:
 
 | Field          | Use                                               |

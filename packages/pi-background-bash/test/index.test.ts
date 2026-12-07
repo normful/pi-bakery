@@ -3,9 +3,9 @@
  * log paths, and what a call and its row report.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -21,6 +21,7 @@ import extension, {
   type BashDetails,
   buildEnv,
   DEFAULT_ASYNC_AFTER_MS,
+  logRoot,
   PROMPT_GUIDELINES,
   PROMPT_SNIPPET,
   resolveLogPath,
@@ -152,19 +153,19 @@ function renderLines(component: Component | undefined, width = 80): string {
   return regionLines(component, width).join("\n");
 }
 
-/** Each test gets its own `$TMPDIR`, so the logs a call writes leave nothing behind. */
+/** Each test gets its own `PI_BASH_LOG_DIR`, so the logs a call writes leave nothing behind. */
 let tempRoot: string;
-let originalTempDir: string | undefined;
+let originalLogDir: string | undefined;
 
 beforeEach(() => {
-  originalTempDir = process.env.TMPDIR;
+  originalLogDir = process.env.PI_BASH_LOG_DIR;
   tempRoot = mkdtempSync(join(tmpdir(), "pi-bg-bash-index-"));
-  process.env.TMPDIR = tempRoot;
+  process.env.PI_BASH_LOG_DIR = tempRoot;
 });
 
 afterEach(() => {
-  if (originalTempDir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTempDir;
+  if (originalLogDir === undefined) delete process.env.PI_BASH_LOG_DIR;
+  else process.env.PI_BASH_LOG_DIR = originalLogDir;
   rmSync(tempRoot, { recursive: true, force: true });
 });
 
@@ -234,12 +235,47 @@ describe("buildEnv", () => {
   });
 });
 
+describe("logRoot", () => {
+  it("takes the configured directory", () => {
+    expect(logRoot()).toBe(tempRoot);
+  });
+
+  it("defaults to the shortest temp directory the platform has", () => {
+    delete process.env.PI_BASH_LOG_DIR;
+    // Eight characters of hash, one per session, under a root this short.
+    if (process.platform === "win32") expect(logRoot()).toBe(join(tmpdir(), "pb"));
+    else expect(logRoot()).toBe("/tmp/pb");
+  });
+});
+
 describe("resolveLogPath", () => {
   it("numbers the logs of one session and names them after the description", async () => {
     const first = await resolveLogPath(fakeContext({ sessionId: "counted" }), "List Files!");
     const second = await resolveLogPath(fakeContext({ sessionId: "counted" }), "list files");
-    expect(first).toBe(join(tempRoot, "pi-bash", "counted", "1-list-files.log"));
-    expect(second).toBe(join(tempRoot, "pi-bash", "counted", "2-list-files.log"));
+    const directory = join(tempRoot, basename(dirname(first)));
+    expect(first).toBe(join(directory, "1-list-files.log"));
+    expect(second).toBe(join(directory, "2-list-files.log"));
+  });
+
+  it("names the session directory with eight hex characters", async () => {
+    const path = await resolveLogPath(fakeContext({ sessionId: "counted" }), "x");
+    expect(dirname(dirname(path))).toBe(tempRoot);
+    expect(basename(dirname(path))).toMatch(/^[0-9a-f]{8}$/);
+  });
+
+  it("keeps one session's logs out of another's", async () => {
+    const first = await resolveLogPath(fakeContext({ sessionId: "one" }), "x");
+    const second = await resolveLogPath(fakeContext({ sessionId: "two" }), "x");
+    expect(dirname(first)).not.toBe(dirname(second));
+    expect(await resolveLogPath(fakeContext({ sessionId: "one" }), "y")).toMatch(
+      new RegExp(`^${dirname(first)}/2-y.log$`),
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the log directory to this user", async () => {
+    const path = await resolveLogPath(fakeContext({ sessionId: "private" }), "x");
+    const { mode } = statSync(dirname(path));
+    expect(mode & 0o777).toBe(0o700);
   });
 
   it("falls back to cmd for a description with no usable characters", async () => {
@@ -252,14 +288,16 @@ describe("resolveLogPath", () => {
     expect(path.endsWith(`-${"a".repeat(32)}.log`)).toBe(true);
   });
 
-  it("uses a segment fallback for a session id with nothing usable, and a pid for no context", async () => {
-    expect(await resolveLogPath(fakeContext({ sessionId: "" }), "x")).toBe(
-      join(tempRoot, "pi-bash", "session", "1-x.log"),
+  it("takes any session id, and a pid when there is no context", async () => {
+    expect(await resolveLogPath(fakeContext({ sessionId: "" }), "x")).toMatch(
+      new RegExp(`^${tempRoot}/[0-9a-f]{8}/1-x\\.log$`),
     );
-    expect(await resolveLogPath(fakeContext({ sessionId: "a/b c" }), "y")).toContain(
-      join("pi-bash", "a-b-c"),
+    expect(await resolveLogPath(fakeContext({ sessionId: "a/b c" }), "y")).toMatch(
+      new RegExp(`^${tempRoot}/[0-9a-f]{8}/1-y\\.log$`),
     );
-    expect(await resolveLogPath(undefined, "z")).toContain(join("pi-bash", `pid-${process.pid}`));
+    expect(await resolveLogPath(undefined, "z")).toMatch(
+      new RegExp(`^${tempRoot}/[0-9a-f]{8}/1-z\\.log$`),
+    );
   });
 });
 
@@ -318,7 +356,7 @@ describe.skipIf(process.platform === "win32")("execute", () => {
     expect(textOf(result)).toContain("(SIGTERM)");
   });
 
-  it("keeps a command running past the deadline and reports how to follow and stop it", async () => {
+  it("keeps a command running past the deadline and reports how to read and stop it", async () => {
     const result = await bashTool.execute(
       "call-1",
       { command: "echo started; sleep 30", description: "long run", async_after_ms: 300 },
@@ -338,6 +376,9 @@ describe.skipIf(process.platform === "win32")("execute", () => {
       expect(structured.tail_command).toContain("tail -f");
       expect(textOf(result)).toContain("still running after");
       expect(textOf(result)).toContain("stop:");
+      // The log path is the whole affordance; a ready-made `tail` command only repeats it.
+      expect(textOf(result)).toContain("log:");
+      expect(textOf(result)).not.toContain("tail:");
     } finally {
       killProcessGroup(structured.pgid);
     }
@@ -363,6 +404,7 @@ describe.skipIf(process.platform === "win32")("execute", () => {
     expect(textOf(result)).not.toContain("exit 0 in");
     expect(textOf(result)).toContain("... 1200 lines omitted ...");
     expect(textOf(result)).toContain("log:");
+    expect(textOf(result)).not.toContain("tail:");
   });
 
   it("says so when a clean exit printed nothing", async () => {
