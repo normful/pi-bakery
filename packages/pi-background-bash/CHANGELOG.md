@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A result that points at the log now names the file and stops there (`log: <path>`). A ready-made `tail -f <path>` line used to follow it, repeating a path the line above already gave, and for a finished command `-f` is the one verb that cannot work: following a log nothing will ever append to again never exits, so a model that ran it waited out `async_after_ms` and got a `still running` result for a command that had already ended. The `tail_command` field stays in the structured output, which no prompt pays for, and the guideline now says `log` where it said `tail`.
+
 ## [0.3.0] - 2026-12-07
 
 ### Changed

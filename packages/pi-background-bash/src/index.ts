@@ -56,7 +56,7 @@ export const BASH_DESCRIPTION =
 export const PROMPT_SNIPPET = "Execute bash commands (ls, grep, find, etc.)";
 export const PROMPT_GUIDELINES = [
   "Use description for a short summary of what the command does.",
-  "A 'still running' result keeps running: use its tail and stop commands, not a new call.",
+  "A 'still running' result keeps running: use its log and stop command, not a new call.",
 ];
 export const ASYNC_AFTER_DESCRIPTION =
   "Wait this many ms before backgrounding; 0 backgrounds immediately. Default: 120000";
@@ -428,7 +428,7 @@ function completedResult(
   const status = [
     ...head,
     modelPreview(preview),
-    ...(preview.truncated ? ["", `log: ${logPath}`, `tail: ${tailCommand}`] : []),
+    ...(preview.truncated ? ["", `log: ${logPath}`] : []),
   ].join("\n");
   const details: BashDetails = {
     status: "completed",
@@ -477,7 +477,6 @@ function runningResult(
     "",
     `log: ${logPath}`,
     `stop: ${stopCommand}`,
-    `tail: ${tailCommand}`,
   ].join("\n");
   const details: BashDetails = {
     status: "running",
