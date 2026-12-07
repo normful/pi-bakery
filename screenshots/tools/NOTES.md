@@ -45,6 +45,19 @@ Regenerate before every parrot run: pi appends to the session file it is given,
 so a used seed is no longer the expected shape. `/parrot` needs a prior assistant
 message; this seeds one instead of paying for a model call.
 
+## Regenerating the agent dir
+
+`background-bash.toml` runs pi against `/tmp/shots-agent` rather than `~/.pi/agent`, because
+`npm:@normful/pi-background-bash` is installed there: it registers `bash` on its own, and the
+scene's `-e` copy of the same extension then fails as `Tool "bash" conflicts with …`, so the run
+produces no row to photograph. Rebuild the copy after any change to `~/.pi/agent/settings.json`:
+
+    ./agent-dir.py
+
+It symlinks every entry of `~/.pi/agent` into the destination and writes pruned copies of
+`settings.json` and `settings-extensions.json`, so auth, models, skills and the other installed
+packages stay shared and only the `pi-background-bash` entries are gone.
+
 ## Why each option is there
 
 - **`--tui-mode fullscreen`** — in pi's default regular mode the footer sits at the
@@ -56,9 +69,9 @@ message; this seeds one instead of paying for a model call.
   that shot. `formats` carries no `txt` here for the same reason.
 - **`scale = 2`** — 10x20 logical pixels per cell at scale 1; scale 2 matches the
   resolution of the other files in `screenshots/`.
-- **`-e` without `--no-extensions`** — `pi-background-bash` is not installed
-  globally, and it is the only scene that needs a model, so the provider
-  extensions have to stay loaded.
+- **`-e` with the rest of the extensions loaded** — this is the only scene that
+  needs a model, so the provider extensions have to stay loaded; the agent dir is
+  what leaves out the installed copy of this one extension.
 - **`--thinking off`** — asked for, but the footer still reported `⟐ low` on every
   run, so the model's reasoning is in the transcript and the crop is what frames
   it.
@@ -76,11 +89,12 @@ message; this seeds one instead of paying for a model call.
 
 Expect 1744x904, 2064x864, 2064x1264 and 2264x864. Three traps:
 
-- `--no-extensions` looks like the clean way to keep startup warnings out of the
-  transcript. It was tried for background-bash: the model still resolved (that
-  provider is built in), but pi printed five "No models match pattern" warnings
-  for the other configured models and dropped the machine's statusline for the
-  built-in one. Don't.
+- `--no-extensions` (and its short form `-ne`) looks like the clean way to keep
+  startup warnings out of the transcript, and it is also the quick fix for the
+  duplicate `bash` tool. It was tried for background-bash: the model still
+  resolved (that provider is built in), but pi printed five "No models match
+  pattern" warnings for the other configured models, and the shot showed them.
+  Prune the agent dir instead.
 - The socrates crop is anchored to the grid, not to the picker, so a re-run whose
   answer is longer or shorter moves the question block. Check the name of the
   selected option and the question before keeping the frame, and adjust `y`.

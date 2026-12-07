@@ -12,11 +12,11 @@ fallback_fonts = [
 ]
 [[scene]]
 name = "background-bash"
-# Extensions stay loaded: without them pi prints a warning per configured model it cannot
-# resolve and swaps the machine's statusline for the built-in one. pi-background-bash is
-# not installed globally, so -e loads it. The program is absolute: a relative one resolves
-# against this file's directory, not against `cwd` (parrot.toml's relative path fails the
-# same way).
+# The agent dir is a copy of ~/.pi/agent with `npm:@normful/pi-background-bash` dropped from
+# its packages, since that installed copy registers `bash` and the -e copy below then fails as a
+# duplicate tool; see "Regenerating the agent dir" in NOTES.md. The program is absolute: a
+# relative one resolves against this file's directory, not against `cwd` (parrot.toml's relative
+# path fails the same way).
 command = [
   "/Users/norman/code/pi-bakery/node_modules/.bin/pi",
   "-e",
@@ -33,7 +33,7 @@ command = [
   "You are a concise coding assistant. Reply in one short sentence; do not repeat commands or paths the tool result already shows.",
 ]
 cwd = "../.."
-env = { TERM = "xterm-256color", COLORTERM = "truecolor", LANG = "en_US.UTF-8" }
+env = { TERM = "xterm-256color", COLORTERM = "truecolor", LANG = "en_US.UTF-8", PI_CODING_AGENT_DIR = "/tmp/shots-agent" }
 [[scene.step]]
 wait_text = "pi-bakery"
 timeout = "60s"
