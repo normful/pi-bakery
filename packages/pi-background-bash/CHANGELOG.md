@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+### Changed
+
+- A tool row now stays a few lines tall however long the command or its output is. The command is cut to the row width, and a command written over several lines is counted (`bash · scan · 3 lines`) instead of spread across as many rows as it has; the output shows its first and last line with `⋮ N lines between`, so a 40-line run or a 1700-character script costs six rows instead of twenty-three or more. Expanding the row still shows the command with the lines it was written with, and every line of output.
+- A command still running shows the first line of its log beside the latest one, and the count of what it leaves out, because the row re-reads the whole preview once a second while the five-line tail keeps feeding the model's progress text.
+- The status line now reads `exit code 1 · 3.2s` rather than `exit 1 · 3.2s`, names the signal that killed the shell (`exit code 143 (SIGTERM) · 1.2s`), and no longer repeats the process-group id that the `stop` command already spells out.
+- An aborted call is now an error result that keeps its output instead of a thrown message, so its row reads `aborted · 1.2s` with the same first-and-last preview as any other state.
+
+### Fixed
+
+- A tool row's output now sits on the same background as its title and status line. Every output line opened with a full reset, which cleared the background the row is drawn on, so the command's text showed on the terminal's own background while the rest of the row stayed tinted. The row's colors — background included — now reopen after each reset the output writes, and a line ends on the background so the row's own padding keeps it.
+
 ## [0.1.1] - 2026-12-06
 
 ### Fixed
@@ -21,5 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A `bash` tool that runs each command in a clean subshell and, when it outlives `async_after_ms` (default 120000), leaves it running in its own process group and answers with the process-group id, the log path, `tail -f`, and the command that stops the group. A finished command answers with its exit code and a head-and-tail preview of the output, kept whole in a log file. Anything left running is stopped when the session ends.
 
 [Unreleased]: https://github.com/normful/pi-bakery/commits/main/packages/pi-background-bash
+[0.2.0]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.2.0
 [0.1.1]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.1.1
 [0.1.0]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.1.0

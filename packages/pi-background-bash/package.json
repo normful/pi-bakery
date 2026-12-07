@@ -1,6 +1,6 @@
 {
   "name": "@normful/pi-background-bash",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": false,
   "description": "Pi extension that runs bash commands in the background",
   "keywords": [

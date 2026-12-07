@@ -14,8 +14,9 @@ import {
   getShellConfig,
   SHELL_COMMAND_ENV_VAR,
   type Theme,
+  type ThemeBg,
 } from "@earendil-works/pi-coding-agent";
-import { Container, Spacer, Text } from "@earendil-works/pi-tui";
+import { type Component, Container, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import {
   formatPreview,
@@ -31,8 +32,14 @@ export const DEFAULT_ASYNC_AFTER_MS = 120_000;
 const MAX_ASYNC_AFTER_MS = 2_147_483_647;
 /** How often a running command's log is read for the live view. */
 const LIVE_INTERVAL_MS = 250;
-/** Lines of the preview shown while the result is collapsed, and of the live log while it runs. */
-const COLLAPSED_LINES = 5;
+/** Lines of the live log shown to the model while a command runs. */
+const LIVE_LINES = 5;
+/** How often the whole preview is re-read, so the running row can show its first line too. */
+const PREVIEW_INTERVAL_MS = 1000;
+/** Above this many lines the collapsed body keeps its first and last line, and counts the rest. */
+const BOOKENDS_MAX_LINES = 3;
+/** The cut mark of a line too long for the row. */
+const ELLIPSIS = "…";
 
 /** Model-facing text, kept short: it rides along on every request of the session. */
 export const BASH_DESCRIPTION =
@@ -101,24 +108,25 @@ const outputSchema = Type.Union([
 
 type BashOutput = Static<typeof outputSchema>;
 
-/** What the row shows of a call. `preview` is the model-facing text, `live` the last lines of a running command. */
+/**
+ * What the row shows of a call. `preview` is the output head and tail as the row draws them, `live`
+ * the last lines a running command wrote, for the model's progress text.
+ */
 export interface BashDetails {
-  status: "running" | "completed";
+  status: "running" | "completed" | "aborted";
   elapsedMs: number;
   logPath: string;
   preview: string;
   live?: string;
   exitCode?: number;
-  pgid?: number;
+  signal?: string;
   truncated?: boolean;
+  /** Lines the preview leaves out, when the log was small enough to count them. */
+  omittedLines?: number;
   stopCommand?: string;
 }
 
-interface BashRenderState {
-  timer?: NodeJS.Timeout;
-}
-
-export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderState>({
+export const bashTool = defineTool<typeof parameters, BashDetails>({
   name: "bash",
   label: "bash",
   description: BASH_DESCRIPTION,
@@ -136,12 +144,21 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
     let ticker: NodeJS.Timeout | undefined;
     if (onUpdate) {
       let reading = false;
+      let preview: LogPreview = { head: "", truncated: false };
+      let previewAt = Number.NEGATIVE_INFINITY;
       ticker = setInterval(async () => {
         if (reading) return;
         reading = true;
         try {
-          const live = await readLogTail(logPath, COLLAPSED_LINES);
+          const live = await readLogTail(logPath, LIVE_LINES);
           const elapsedMs = performance.now() - startedAt;
+          // The whole preview is re-read once a second: the row shows its first line beside the last
+          // one, and reading the log in full four times a second would not be worth it.
+          const now = performance.now();
+          if (now - previewAt >= PREVIEW_INTERVAL_MS) {
+            preview = await readLogPreview(logPath);
+            previewAt = now;
+          }
           onUpdate({
             content: [
               {
@@ -151,7 +168,7 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
                   : `running for ${seconds(elapsedMs)}`,
               },
             ],
-            details: { status: "running", elapsedMs, logPath, preview: live, live },
+            details: { status: "running", elapsedMs, logPath, preview: rowPreview(preview), live },
           });
         } catch {
           // The log is created by the spawn and may be read while it is written.
@@ -174,10 +191,8 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
       });
       const elapsedMs = performance.now() - startedAt;
 
-      if (outcome.status === "aborted") {
-        const preview = await readLogPreview(logPath);
-        throw new Error(`Command aborted after ${seconds(elapsedMs)}\n\n${modelPreview(preview)}`);
-      }
+      if (outcome.status === "aborted")
+        return abortedResult(await readLogPreview(logPath), logPath, elapsedMs);
 
       const preview = await readLogPreview(logPath);
       if (outcome.status === "running") {
@@ -197,16 +212,19 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
   },
 
   renderCall(args, theme, context) {
-    if (context.state.timer === undefined) {
-      // One tick a second keeps the elapsed time of a running command moving between updates.
-      context.state.timer = setInterval(() => context.invalidate(), 1000);
-      context.state.timer.unref?.();
-    }
-    const component = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
     const description = oneLine(args?.description) || "(no description)";
-    const command = oneLine(args?.command) || "...";
+    const command = args?.command ?? "";
+    const commandLines = command.split("\n").filter((line) => line.trim().length > 0);
+    const badge = commandLines.length > 1 ? ` \u00b7 ${commandLines.length} lines` : "";
+    // Collapsed, the whole command is one row; expanded, it keeps the lines it was written with.
+    const written = context.expanded ? commandLines : [oneLine(command)];
+    const rows = written.every((line) => line.length === 0) ? ["..."] : written;
+    const component = (context.lastComponent as ClippedRows | undefined) ?? new ClippedRows();
     component.setText(
-      `${theme.fg("toolTitle", theme.bold(`bash · ${description}`))}\n${theme.fg("muted", `$ ${command}`)}`,
+      [
+        theme.fg("toolTitle", theme.bold(`bash \u00b7 ${description}${badge}`)),
+        ...rows.map((line, index) => theme.fg("muted", index === 0 ? `$ ${line}` : line)),
+      ].join("\n"),
     );
     return component;
   },
@@ -214,10 +232,6 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
   renderResult(result, options, theme, context) {
     const container = (context.lastComponent as Container | undefined) ?? new Container();
     container.clear();
-    if (!options.isPartial && context.state.timer) {
-      clearInterval(context.state.timer);
-      context.state.timer = undefined;
-    }
 
     const details = result.details;
     if (!details) {
@@ -228,30 +242,27 @@ export const bashTool = defineTool<typeof parameters, BashDetails, BashRenderSta
 
     container.addChild(new Text(statusLine(details, theme), 0, 0));
 
-    const lines = rowLines(details.live ?? details.preview);
-    const visible = options.expanded ? lines : lines.slice(-COLLAPSED_LINES);
-    if (lines.length > 0 && !options.expanded && visible.length < lines.length) {
-      visible.unshift(
-        theme.fg(
-          "muted",
-          `... ${lines.length - visible.length} earlier lines, ${context.keyHint("app.tools.expand", "to expand")}`,
-        ),
-      );
-    }
-    if (visible.length > 0) {
-      container.addChild(new Spacer(1));
-      container.addChild(new Text(paintOutput(theme, visible.join("\n")), 0, 0));
+    const background = rowBackground(options, context.isError);
+    const lines = rowLines(details.preview);
+    if (lines.length > 0) {
+      if (options.expanded) {
+        container.addChild(new Spacer(1));
+        container.addChild(new Text(paintOutput(theme, lines.join("\n"), background), 0, 0));
+      } else {
+        container.addChild(new OutputRows(collapsedRows(details, lines, theme), theme, background));
+      }
     }
 
-    // The log path is long and wraps; the model already has it in the result text. Show it only
-    // when the row is expanded, and keep the short stop command visible.
+    // The log path is long and wraps, so it stays behind the expanded row; the stop command is
+    // short and is the only way to end a command that is still running.
     const footer: string[] = [];
-    if (options.expanded && (details.truncated || details.status === "running"))
-      footer.push(`log: ${details.logPath}`);
+    if (options.expanded) footer.push(`log: ${details.logPath}`);
     if (details.status === "running" && details.stopCommand)
       footer.push(`stop: ${details.stopCommand}`);
     if (footer.length > 0)
-      container.addChild(new Text(`\n${theme.fg("muted", footer.join("\n"))}`, 0, 0));
+      container.addChild(
+        new Text(`${options.expanded ? "\n" : ""}${theme.fg("muted", footer.join("\n"))}`, 0, 0),
+      );
     return container;
   },
 });
@@ -296,9 +307,11 @@ function completedResult(
     status: "completed",
     elapsedMs,
     logPath,
-    preview: formatPreview(preview),
+    preview: rowPreview(preview),
     exitCode,
+    ...(signal === undefined ? {} : { signal }),
     truncated: preview.truncated,
+    ...(preview.omittedLines === undefined ? {} : { omittedLines: preview.omittedLines }),
   };
   const content = [{ type: "text" as const, text: status }];
   return exitCode === 0
@@ -343,22 +356,125 @@ function runningResult(
     status: "running",
     elapsedMs,
     logPath,
-    preview: formatPreview(preview),
-    pgid,
+    preview: rowPreview(preview),
     truncated: preview.truncated,
+    ...(preview.omittedLines === undefined ? {} : { omittedLines: preview.omittedLines }),
     stopCommand,
   };
   return { content: [{ type: "text" as const, text }], details, structuredContent };
 }
 
+/** A command the caller aborted: an error result that still carries the row its output earns. */
+function abortedResult(
+  preview: Awaited<ReturnType<typeof readLogPreview>>,
+  logPath: string,
+  elapsedMs: number,
+) {
+  const text = `Command aborted after ${seconds(elapsedMs)}\n\n${modelPreview(preview)}`;
+  const details: BashDetails = {
+    status: "aborted",
+    elapsedMs,
+    logPath,
+    preview: rowPreview(preview),
+    truncated: preview.truncated,
+    ...(preview.omittedLines === undefined ? {} : { omittedLines: preview.omittedLines }),
+  };
+  return { content: [{ type: "text" as const, text }], details, isError: true };
+}
+
 function statusLine(details: BashDetails, theme: Theme): string {
   const elapsed = theme.fg("muted", `· ${seconds(details.elapsedMs)}`);
-  if (details.status === "running") {
-    const pgid = details.pgid === undefined ? "" : ` · pgid ${details.pgid}`;
-    return `${theme.fg("warning", "still running")} ${elapsed}${theme.fg("muted", pgid)}`;
+  if (details.status === "aborted") return `${theme.fg("warning", "aborted")} ${elapsed}`;
+  if (details.status === "running") return `${theme.fg("warning", "still running")} ${elapsed}`;
+  const signal = details.signal === undefined ? "" : ` (${details.signal})`;
+  const code = theme.fg(
+    details.exitCode === 0 && details.signal === undefined ? "success" : "error",
+    `exit code ${details.exitCode ?? "?"}${signal}`,
+  );
+  return `${code} ${elapsed}`;
+}
+
+/**
+ * The output as a collapsed row shows it: everything when it is short, and otherwise the first and
+ * last line with an elision row that counts what sits between them.
+ */
+function collapsedRows(details: BashDetails, lines: string[], theme: Theme): OutputRow[] {
+  const shown = lines.map((text) => ({ text, paint: true }));
+  if (lines.length <= BOOKENDS_MAX_LINES) return shown;
+  return [
+    shown[0],
+    {
+      text: theme.fg("muted", `\u22ee ${hiddenLines(details, lines.length)} between`),
+      paint: false,
+    },
+    shown[shown.length - 1],
+  ];
+}
+
+/**
+ * The lines a collapsed row leaves out, as text: the preview lines between the two shown ones, minus
+ * the row that stands for the omitted ones, plus the lines the preview itself leaves out. A trailing
+ * `+` marks a log too large to count exactly.
+ */
+function hiddenLines(details: BashDetails, shown: number): string {
+  const marker = details.truncated ? 1 : 0;
+  const omitted = details.truncated ? (details.omittedLines ?? 0) : 0;
+  const hidden = Math.max(0, shown - 2 - marker) + omitted;
+  const unknown = details.truncated && details.omittedLines === undefined;
+  return `${hidden}${unknown ? "+" : ""} line${hidden === 1 && !unknown ? "" : "s"}`;
+}
+
+/** One row of a collapsed body: its text, and whether it wears the output color or a marker's own. */
+interface OutputRow {
+  text: string;
+  paint: boolean;
+}
+
+/**
+ * The collapsed body: each row is cut to the width first and painted after, because clipping a
+ * painted line would cut the row's background at the cut mark.
+ */
+class OutputRows implements Component {
+  private rows: OutputRow[];
+  private theme: Theme;
+  private background: ThemeBg;
+
+  constructor(rows: OutputRow[], theme: Theme, background: ThemeBg) {
+    this.rows = rows;
+    this.theme = theme;
+    this.background = background;
   }
-  if (details.exitCode === 0) return `${theme.fg("success", "exit 0")} ${elapsed}`;
-  return `${theme.fg("error", `exit ${details.exitCode ?? "?"}`)} ${elapsed}`;
+
+  render(width: number): string[] {
+    return this.rows.map((row) => {
+      const clipped = truncateToWidth(row.text, width, ELLIPSIS);
+      return row.paint ? paintOutput(this.theme, clipped, this.background) : clipped;
+    });
+  }
+
+  invalidate(): void {}
+}
+
+/**
+ * Rows clipped to the width they are drawn at: a renderer is not told the row width, so a line too
+ * long for the row has to be cut at render time to keep the row one line tall.
+ */
+class ClippedRows implements Component {
+  private lines: string[] = [];
+
+  constructor(text = "") {
+    this.setText(text);
+  }
+
+  setText(text: string): void {
+    this.lines = text.split("\n");
+  }
+
+  render(width: number): string[] {
+    return this.lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
+  }
+
+  invalidate(): void {}
 }
 
 /** SGR reset, as a command that turns color off writes it. */
@@ -387,19 +503,42 @@ function lastSegment(line: string): string {
   return "";
 }
 
+/** The background the host draws behind a tool row, by the state the row is in. */
+function rowBackground(options: { isPartial: boolean }, isError: boolean): ThemeBg {
+  if (options.isPartial) return "toolPendingBg";
+  return isError ? "toolErrorBg" : "toolSuccessBg";
+}
+
+/** The escape that opens a background token, or nothing for a theme that does not name it. */
+function backgroundAnsi(theme: Theme, background: ThemeBg): string {
+  try {
+    return theme.getBgAnsi(background);
+  } catch {
+    // A theme without this token leaves the row drawn on whatever the shell already chose.
+    return "";
+  }
+}
+
 /**
- * The row's color, held around output that carries colors of its own: every line starts colored, and
- * every reset the output writes is followed by that color again, so the output cannot leave the rest
- * of the row uncolored.
+ * The row's colors, held around output that carries colors of its own: every line opens them, and
+ * every reset the output writes is followed by them again. The background is part of that: a reset
+ * clears it as well, and a line that ended on one would leave the row's own padding untinted.
  */
-function paintOutput(theme: Theme, text: string): string {
-  const open = theme.getFgAnsi("toolOutput");
-  if (!open) return text;
+function paintOutput(theme: Theme, text: string, background: ThemeBg): string {
+  const ansi = backgroundAnsi(theme, background);
+  const open = `${ansi}${theme.getFgAnsi("toolOutput")}`;
+  if (open.length === 0) return text;
   const repaint = `${RESET}${open}`;
+  const close = `${RESET}${ansi}`;
   return text
     .split("\n")
-    .map((line) => `${repaint}${line.replace(/\x1b\[0?m/g, repaint)}${RESET}`)
+    .map((line) => `${open}${line.replace(/\x1b\[[0;]*m/g, repaint)}${close}`)
     .join("\n");
+}
+
+/** The preview as the row reads it: empty when the command printed nothing, so no body is drawn. */
+function rowPreview(preview: LogPreview): string {
+  return preview.truncated || preview.head.length > 0 ? formatPreview(preview) : "";
 }
 
 /** The log as the model reads it: head, the marker for what was left out, then the tail, unformatted. */
