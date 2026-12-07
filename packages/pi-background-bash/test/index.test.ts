@@ -318,7 +318,7 @@ describe.skipIf(process.platform === "win32")("execute", () => {
     expect(textOf(result)).toContain("(SIGTERM)");
   });
 
-  it("keeps a command running past the deadline and reports how to follow and stop it", async () => {
+  it("keeps a command running past the deadline and reports how to read and stop it", async () => {
     const result = await bashTool.execute(
       "call-1",
       { command: "echo started; sleep 30", description: "long run", async_after_ms: 300 },
@@ -338,6 +338,9 @@ describe.skipIf(process.platform === "win32")("execute", () => {
       expect(structured.tail_command).toContain("tail -f");
       expect(textOf(result)).toContain("still running after");
       expect(textOf(result)).toContain("stop:");
+      // The log path is the whole affordance; a ready-made `tail` command only repeats it.
+      expect(textOf(result)).toContain("log:");
+      expect(textOf(result)).not.toContain("tail:");
     } finally {
       killProcessGroup(structured.pgid);
     }
@@ -363,6 +366,7 @@ describe.skipIf(process.platform === "win32")("execute", () => {
     expect(textOf(result)).not.toContain("exit 0 in");
     expect(textOf(result)).toContain("... 1200 lines omitted ...");
     expect(textOf(result)).toContain("log:");
+    expect(textOf(result)).not.toContain("tail:");
   });
 
   it("says so when a clean exit printed nothing", async () => {
