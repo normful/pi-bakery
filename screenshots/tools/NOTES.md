@@ -69,6 +69,9 @@ message; this seeds one instead of paying for a model call.
   session store.
 - **`size = "100x40"`** — at 30 rows the turn overflowed and the typed prompt
   scrolled off the top, which is exactly the row the wider crop is there to show.
+  Three calls scroll it off at 40 too, which the current frame accepts. Raising
+  the grid to 48 to keep the prompt is not the fix: that run came back with the
+  transcript in the top quarter and the rest of the grid flat grey.
 
 ## Verification
 

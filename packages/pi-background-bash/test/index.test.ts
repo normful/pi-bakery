@@ -674,7 +674,7 @@ describe("renderCall", () => {
 
   it("counts the lines of a command written over several lines", () => {
     const component = call({ command: "for f in *.ts; do\n  echo $f\ndone", description: "loop" });
-    expect(renderLines(component)).toBe("bash · loop · 3 lines\nfor f in *.ts; do echo $f done");
+    expect(renderLines(component)).toBe("bash · loop · 3 lines\nfor f in *.ts; do; echo $f; done");
   });
 
   it("keeps the lines the command was written with when expanded", () => {
@@ -701,6 +701,16 @@ describe("renderCall", () => {
     expect(stripTerminalSequences(rows[1]).endsWith("…")).toBe(true);
   });
 
+  it("keeps a line a separator already continues free of a second one", () => {
+    const piped = call({ command: 'grep -rn "tick" src |\n  wc -l', description: "count" });
+    expect(renderLines(piped)).toBe('bash · count · 2 lines\ngrep -rn "tick" src | wc -l');
+  });
+
+  it("keeps a backslash continuation and drops the blank lines", () => {
+    const continued = call({ command: "echo one \\\n\n  two", description: "two" });
+    expect(renderLines(continued)).toBe("bash · two · 2 lines\necho one \\ two");
+  });
+
   it("colors the command as bash, over the lines the row shows", () => {
     highlightCalls.length = 0;
     call({ command: "for f in *.ts; do\n  echo $f\ndone", description: "loop" }, true);
@@ -710,7 +720,7 @@ describe("renderCall", () => {
   it("colors the one line a collapsed multi-line command is cut to", () => {
     highlightCalls.length = 0;
     call({ command: "for f in *.ts; do\n  echo $f\ndone", description: "loop" });
-    expect(highlightCalls).toEqual([{ code: "for f in *.ts; do echo $f done", lang: "bash" }]);
+    expect(highlightCalls).toEqual([{ code: "for f in *.ts; do; echo $f; done", lang: "bash" }]);
   });
 
   it("colors nothing when there is no command", () => {
