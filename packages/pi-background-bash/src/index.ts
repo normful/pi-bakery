@@ -48,8 +48,6 @@ const PREVIEW_INTERVAL_MS = 1000;
 const BOOKENDS_MAX_LINES = 3;
 /** The cut mark of a line too long for the row. */
 const ELLIPSIS = "…";
-/** The width a row's duration is padded to, so a column of rows lines its state words up. */
-const DURATION_WIDTH = 7;
 
 /** Model-facing text, kept short: it rides along on every request of the session. */
 export const BASH_DESCRIPTION =
@@ -544,13 +542,9 @@ function rowStatus(details: BashDetails): RowStatus {
 
 /** The row's first line: how long the call took, then what happened when something did. */
 function statusLine(details: BashDetails, status: RowStatus, theme: Theme): string {
-  const elapsed = duration(details.elapsedMs);
-  if (status.text === undefined) return theme.fg("muted", elapsed);
-  // One width for every duration, so the words of a column of rows line up under each other. The
-  // padding stays unpainted: it is the row's background, not part of the duration.
-  const pad = " ".repeat(Math.max(0, DURATION_WIDTH - elapsed.length));
-  const words = theme.fg(status.color ?? "muted", status.text);
-  return `${pad}${theme.fg("muted", elapsed)} ${theme.fg("muted", "·")} ${words}`;
+  const elapsed = theme.fg("muted", duration(details.elapsedMs));
+  if (status.text === undefined) return elapsed;
+  return `${elapsed} ${theme.fg("muted", "·")} ${theme.fg(status.color ?? "muted", status.text)}`;
 }
 
 /**
@@ -787,8 +781,8 @@ function quotePath(path: string): string {
 }
 
 /**
- * How long a call took: tenths of a second under a minute, then whole seconds, then minutes, so no
- * duration grows wider than `DURATION_WIDTH` before it turns to hours.
+ * How long a call took: tenths of a second under a minute, then whole seconds, then minutes, so a
+ * duration grows by a character at a time instead of running to a long count of seconds.
  */
 function duration(elapsedMs: number): string {
   const total = Math.max(0, Math.floor(elapsedMs / 1000));

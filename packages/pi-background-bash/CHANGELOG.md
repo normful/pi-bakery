@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- A row that succeeded says nothing about its exit code: it reads `1.5s` alone, and the duration now comes first, so a failed call reads `1.5s · exit code 2` and a slow one `2m 3s · still running`. Durations are padded to one width, so the words of a column of rows line up under each other, and the model's progress text gets the same wording.
+- A row that succeeded says nothing about its exit code: it reads `1.5s` alone, and the duration now comes first, so a failed call reads `1.5s · exit code 2` and a slow one `2m 3s · still running`. The model's progress text gets the same durations.
 - A successful call no longer tells the model `exit 0 in 1.5s`: its text opens straight into the output, since `exit_code` already carries the code, while a failure still names itself and the signal that ended it.
 - A call still running keeps a neutral background instead of taking the success green the moment it returns, since the row now draws its own box rather than letting the host pick one of three from whether the result is still streaming. `still running` is accent-colored rather than a warning, and an aborted call's words are red to match its background, so no row wears words and a background that disagree.
 - A call that ran past a minute shows `2m 3s` and `1h 12m` instead of a duration in seconds that keeps growing (`123.4s`).

@@ -746,13 +746,11 @@ describe("renderResult", () => {
 
   it("names a failing exit code after the duration", () => {
     // The duration is padded to one width so a column of rows lines its words up.
-    expect(renderLines(render({ ...base, exitCode: 2 }))).toContain("   1.5s · exit code 2");
+    expect(renderLines(render({ ...base, exitCode: 2 }))).toContain("1.5s · exit code 2");
   });
 
   it("marks an exit code it does not know as unknown rather than as a failure", () => {
-    expect(renderLines(render({ ...base, exitCode: undefined }))).toContain(
-      "   1.5s · exit code ?",
-    );
+    expect(renderLines(render({ ...base, exitCode: undefined }))).toContain("1.5s · exit code ?");
   });
 
   it("grows the duration past a minute", () => {
@@ -989,15 +987,11 @@ describe("renderResult", () => {
     expect(words(base).some(([, text]) => text.includes("exit code"))).toBe(false);
   });
 
-  it("lines the state words of a column of rows up", () => {
+  it("lets the duration take the width it needs", () => {
     const first = (details: BashDetails) => regionLines(render(details))[0];
-    expect(first({ ...base, exitCode: 2 })).toMatch(/^ {3}1\.5s · exit code 2$/);
-    expect(first({ ...base, elapsedMs: 123_400, exitCode: 2 })).toMatch(
-      /^ {2}2m 3s · exit code 2$/,
-    );
-    expect(first({ ...base, elapsedMs: 3_599_000, exitCode: 2 })).toMatch(
-      /^59m 59s · exit code 2$/,
-    );
+    expect(first({ ...base, exitCode: 2 })).toBe("1.5s · exit code 2");
+    expect(first({ ...base, elapsedMs: 123_400, exitCode: 2 })).toBe("2m 3s · exit code 2");
+    expect(first({ ...base, elapsedMs: 3_599_000, exitCode: 2 })).toBe("59m 59s · exit code 2");
     expect(first(base)).toBe("1.5s");
   });
 
