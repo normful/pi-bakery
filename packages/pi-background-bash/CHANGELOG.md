@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
 ### Changed
 
 - A command written over several lines is joined into the one row the collapsed call shows with `;` between the lines that need one, so that row is still a command a shell would run: `for i in 1 2 3; do; echo "tick $i"; sleep 300; done`. The lines used to be joined with a bare space, which dropped every separator and left the four-line loop reading `for i in 1 2 3; do echo "tick $i" sleep 300 done`. A line that ends in `|`, `&&`, `\` or `;` already continues the command, so it takes a space instead.
@@ -44,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A `bash` tool that runs each command in a clean subshell and, when it outlives `async_after_ms` (default 120000), leaves it running in its own process group and answers with the process-group id, the log path, `tail -f`, and the command that stops the group. A finished command answers with its exit code and a head-and-tail preview of the output, kept whole in a log file. Anything left running is stopped when the session ends.
 
 [Unreleased]: https://github.com/normful/pi-bakery/commits/main/packages/pi-background-bash
+[0.3.0]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.3.0
 [0.2.0]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.2.0
 [0.1.1]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.1.1
 [0.1.0]: https://www.npmjs.com/package/@normful/pi-background-bash/v/0.1.0
