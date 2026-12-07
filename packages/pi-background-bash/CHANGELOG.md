@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Logs live under `/tmp/pb/<session>/` rather than the system temp directory, and the session directory is eight hex characters of a hash instead of the whole session id, so a log path is 34 characters where it used to be 111: `/tmp/pb/7c1e4a02/3-check-build.log`. Every result that points at a log carries that path to the model, and every call the model writes with it repeats it, so the 44 characters of macOS's per-user `$TMPDIR` and the 28 of a UUIDv7 were the most expensive part of the answer. The directory is created `0700`, because `/tmp` is world-writable where `$TMPDIR` is private to the user. `PI_BASH_LOG_DIR` moves the root.
 - A result that points at the log now names the file and stops there (`log: <path>`). A ready-made `tail -f <path>` line used to follow it, repeating a path the line above already gave, and for a finished command `-f` is the one verb that cannot work: following a log nothing will ever append to again never exits, so a model that ran it waited out `async_after_ms` and got a `still running` result for a command that had already ended. The `tail_command` field stays in the structured output, which no prompt pays for, and the guideline now says `log` where it said `tail`.
 
 ## [0.3.0] - 2026-12-07

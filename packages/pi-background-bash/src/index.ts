@@ -4,7 +4,8 @@
  * process-group id and log path.
  */
 
-import { mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -863,21 +864,42 @@ export function buildEnv(ctx: ExtensionContext | undefined): NodeJS.ProcessEnv {
 
 const logCounters = new Map<string, number>();
 
-/** `$TMPDIR/pi-bash/<session>/<n>-<description>.log`, created so the command can write to it. */
+/** Hex characters of the session hash in the log directory name. */
+const SESSION_TOKEN_LENGTH = 8;
+
+/**
+ * Where the logs live: `$PI_BASH_LOG_DIR`, else the shortest temporary directory the platform has.
+ * `/tmp` is 44 characters shorter than macOS's per-user `$TMPDIR`, and every result that points at a
+ * log carries this path to the model. Windows has no `/tmp`, and its own temp directory is short.
+ */
+export function logRoot(): string {
+  return (
+    process.env.PI_BASH_LOG_DIR || (process.platform === "win32" ? join(tmpdir(), "pb") : "/tmp/pb")
+  );
+}
+
+/** `$PI_BASH_LOG_DIR/<session>/<n>-<description>.log`, created so the command can write to it. */
 export async function resolveLogPath(
   ctx: ExtensionContext | undefined,
   description: string,
 ): Promise<string> {
   const sessionId = ctx?.sessionManager.getSessionId() ?? `pid-${process.pid}`;
-  const directory = join(tmpdir(), "pi-bash", segment(sessionId));
-  await mkdir(directory, { recursive: true });
+  const directory = join(logRoot(), sessionToken(sessionId));
+  // The default root is world-writable where `$TMPDIR` is private to the user, so the directory has
+  // to keep this command's output to this user itself. A `mode` alone would be masked by the umask.
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await chmod(directory, 0o700);
   const index = (logCounters.get(sessionId) ?? 0) + 1;
   logCounters.set(sessionId, index);
   return join(directory, `${index}-${slug(description)}.log`);
 }
 
-function segment(value: string): string {
-  return value.replace(/[^A-Za-z0-9._-]/g, "-") || "session";
+/**
+ * Eight hex characters that name one session's directory. A hash rather than a slice of the id: a
+ * UUIDv7 opens with its timestamp, so two sessions of the same day share a prefix.
+ */
+function sessionToken(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("hex").slice(0, SESSION_TOKEN_LENGTH);
 }
 
 function slug(description: string): string {
