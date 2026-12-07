@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A row's color and background now survive the codes that drop them to the terminal default. `chalk` and `kleur` close a color with `39` and a background with `49` rather than with a full reset, which the row did not recognise, so the rest of the line was drawn in the terminal's own colors instead of the row's. A reset that carries more than the reset — `\x1b[0;1m` — now keeps the rest of what the output asked for instead of losing it along with the reset.
+
 ## [0.2.0] - 2026-12-07
 
 ### Changed

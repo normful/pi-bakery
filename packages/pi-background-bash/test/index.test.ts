@@ -783,6 +783,35 @@ describe("renderResult", () => {
     expect(text).toContain(`red${RESET}${TOOL_BG}${TOOL_OPEN} after`);
   });
 
+  it("reopens the row foreground after a code that drops it to the default", () => {
+    // Chalk and kleur close a color with 39 rather than with a full reset.
+    const text = renderLines(
+      render({ ...base, preview: "\x1b[31mred\x1b[39m after" }, false, coloredTheme),
+    );
+    expect(text).toContain(`red\x1b[39m${TOOL_OPEN} after`);
+  });
+
+  it("reopens the row background after a code that drops it to the default", () => {
+    const text = renderLines(
+      render({ ...base, preview: "\x1b[41mred\x1b[49m after" }, false, coloredTheme),
+    );
+    expect(text).toContain(`red\x1b[49m${TOOL_BG} after`);
+  });
+
+  it("leaves an indexed color alone when its number reads as a default code", () => {
+    const text = renderLines(
+      render({ ...base, preview: "\x1b[38;5;39mteal" }, false, coloredTheme),
+    );
+    // `39` here is the color's own number, not the code that drops the foreground.
+    expect(text).toContain("\x1b[38;5;39mteal");
+    expect(text).not.toContain(`\x1b[38;5;39m${TOOL_OPEN}`);
+  });
+
+  it("keeps what the output asked for after a reset that carries parameters", () => {
+    const text = renderLines(render({ ...base, preview: "\x1b[0;1mbold" }, false, coloredTheme));
+    expect(text).toContain(`${RESET}${TOOL_BG}${TOOL_OPEN}\x1b[1mbold`);
+  });
+
   it("tints the output with the background of the state the row is in", () => {
     const tinted = {
       fg: (_color: string, text: string) => text,
