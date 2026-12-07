@@ -12,6 +12,7 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
   getShellConfig,
+  highlightCode,
   SHELL_COMMAND_ENV_VAR,
   type Theme,
   type ThemeBg,
@@ -329,12 +330,12 @@ export const bashTool = defineTool<typeof parameters, BashDetails>({
     const badge = commandLines.length > 1 ? ` \u00b7 ${commandLines.length} lines` : "";
     // Collapsed, the whole command is one row; expanded, it keeps the lines it was written with.
     const written = context.expanded ? commandLines : [oneLine(command)];
-    const rows = written.every((line) => line.length === 0) ? ["..."] : written;
+    // highlight.js colors a keyword, a string, a variable, so the row reads as the shell it ran.
+    const rows = written.every((line) => line.length === 0)
+      ? ["..."]
+      : highlightCode(written.join("\n"), "bash");
     frame.setText(
-      [
-        theme.fg("toolTitle", theme.bold(`bash \u00b7 ${description}${badge}`)),
-        ...rows.map((line, index) => theme.fg("muted", index === 0 ? `$ ${line}` : line)),
-      ].join("\n"),
+      [theme.fg("toolTitle", theme.bold(`bash \u00b7 ${description}${badge}`)), ...rows].join("\n"),
     );
     return frame;
   },
