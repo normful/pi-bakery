@@ -14,6 +14,7 @@ import {
   getShellConfig,
   SHELL_COMMAND_ENV_VAR,
   type Theme,
+  type ThemeBg,
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
@@ -241,13 +242,14 @@ export const bashTool = defineTool<typeof parameters, BashDetails>({
 
     container.addChild(new Text(statusLine(details, theme), 0, 0));
 
+    const background = rowBackground(options, context.isError);
     const lines = rowLines(details.preview);
     if (lines.length > 0) {
       if (options.expanded) {
         container.addChild(new Spacer(1));
-        container.addChild(new Text(paintOutput(theme, lines.join("\n")), 0, 0));
+        container.addChild(new Text(paintOutput(theme, lines.join("\n"), background), 0, 0));
       } else {
-        container.addChild(new ClippedRows(collapsedBody(details, lines, theme)));
+        container.addChild(new OutputRows(collapsedRows(details, lines, theme), theme, background));
       }
     }
 
@@ -396,13 +398,17 @@ function statusLine(details: BashDetails, theme: Theme): string {
  * The output as a collapsed row shows it: everything when it is short, and otherwise the first and
  * last line with an elision row that counts what sits between them.
  */
-function collapsedBody(details: BashDetails, lines: string[], theme: Theme): string {
-  if (lines.length <= BOOKENDS_MAX_LINES) return paintOutput(theme, lines.join("\n"));
+function collapsedRows(details: BashDetails, lines: string[], theme: Theme): OutputRow[] {
+  const shown = lines.map((text) => ({ text, paint: true }));
+  if (lines.length <= BOOKENDS_MAX_LINES) return shown;
   return [
-    paintOutput(theme, lines[0]),
-    theme.fg("muted", `\u22ee ${hiddenLines(details, lines.length)} between`),
-    paintOutput(theme, lines[lines.length - 1]),
-  ].join("\n");
+    shown[0],
+    {
+      text: theme.fg("muted", `\u22ee ${hiddenLines(details, lines.length)} between`),
+      paint: false,
+    },
+    shown[shown.length - 1],
+  ];
 }
 
 /**
@@ -416,6 +422,37 @@ function hiddenLines(details: BashDetails, shown: number): string {
   const hidden = Math.max(0, shown - 2 - marker) + omitted;
   const unknown = details.truncated && details.omittedLines === undefined;
   return `${hidden}${unknown ? "+" : ""} line${hidden === 1 && !unknown ? "" : "s"}`;
+}
+
+/** One row of a collapsed body: its text, and whether it wears the output color or a marker's own. */
+interface OutputRow {
+  text: string;
+  paint: boolean;
+}
+
+/**
+ * The collapsed body: each row is cut to the width first and painted after, because clipping a
+ * painted line would cut the row's background at the cut mark.
+ */
+class OutputRows implements Component {
+  private rows: OutputRow[];
+  private theme: Theme;
+  private background: ThemeBg;
+
+  constructor(rows: OutputRow[], theme: Theme, background: ThemeBg) {
+    this.rows = rows;
+    this.theme = theme;
+    this.background = background;
+  }
+
+  render(width: number): string[] {
+    return this.rows.map((row) => {
+      const clipped = truncateToWidth(row.text, width, ELLIPSIS);
+      return row.paint ? paintOutput(this.theme, clipped, this.background) : clipped;
+    });
+  }
+
+  invalidate(): void {}
 }
 
 /**
@@ -466,18 +503,36 @@ function lastSegment(line: string): string {
   return "";
 }
 
+/** The background the host draws behind a tool row, by the state the row is in. */
+function rowBackground(options: { isPartial: boolean }, isError: boolean): ThemeBg {
+  if (options.isPartial) return "toolPendingBg";
+  return isError ? "toolErrorBg" : "toolSuccessBg";
+}
+
+/** The escape that opens a background token, or nothing for a theme that does not name it. */
+function backgroundAnsi(theme: Theme, background: ThemeBg): string {
+  try {
+    return theme.getBgAnsi(background);
+  } catch {
+    // A theme without this token leaves the row drawn on whatever the shell already chose.
+    return "";
+  }
+}
+
 /**
- * The row's color, held around output that carries colors of its own: every line starts colored, and
- * every reset the output writes is followed by that color again, so the output cannot leave the rest
- * of the row uncolored.
+ * The row's colors, held around output that carries colors of its own: every line opens them, and
+ * every reset the output writes is followed by them again. The background is part of that: a reset
+ * clears it as well, and a line that ended on one would leave the row's own padding untinted.
  */
-function paintOutput(theme: Theme, text: string): string {
-  const open = theme.getFgAnsi("toolOutput");
-  if (!open) return text;
+function paintOutput(theme: Theme, text: string, background: ThemeBg): string {
+  const ansi = backgroundAnsi(theme, background);
+  const open = `${ansi}${theme.getFgAnsi("toolOutput")}`;
+  if (open.length === 0) return text;
   const repaint = `${RESET}${open}`;
+  const close = `${RESET}${ansi}`;
   return text
     .split("\n")
-    .map((line) => `${repaint}${line.replace(/\x1b\[0?m/g, repaint)}${RESET}`)
+    .map((line) => `${open}${line.replace(/\x1b\[[0;]*m/g, repaint)}${close}`)
     .join("\n");
 }
 

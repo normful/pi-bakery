@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The status line now reads `exit code 1 · 3.2s` rather than `exit 1 · 3.2s`, names the signal that killed the shell (`exit code 143 (SIGTERM) · 1.2s`), and no longer repeats the process-group id that the `stop` command already spells out.
 - An aborted call is now an error result that keeps its output instead of a thrown message, so its row reads `aborted · 1.2s` with the same first-and-last preview as any other state.
 
+### Fixed
+
+- A tool row's output now sits on the same background as its title and status line. Every output line opened with a full reset, which cleared the background the row is drawn on, so the command's text showed on the terminal's own background while the rest of the row stayed tinted. The row's colors — background included — now reopen after each reset the output writes, and a line ends on the background so the row's own padding keeps it.
+
 ## [0.1.1] - 2026-12-06
 
 ### Fixed

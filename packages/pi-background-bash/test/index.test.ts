@@ -31,11 +31,14 @@ import { killProcessGroup } from "../src/run.js";
 const RESET = "\x1b[0m";
 /** The tool-output color a painting theme opens. */
 const TOOL_OPEN = "\x1b[36m";
+/** The row background a painting theme opens. */
+const TOOL_BG = "\x1b[48;5;236m";
 
 /** Fake theme whose `fg` and `bold` are identity and that opens no color, so text stays assertable. */
 const theme = {
   fg: (_color: string, text: string) => text,
   getFgAnsi: () => "",
+  getBgAnsi: () => "",
   bold: (text: string) => text,
 } as unknown as Theme;
 
@@ -43,6 +46,7 @@ const theme = {
 const coloredTheme = {
   fg: (_color: string, text: string) => text,
   getFgAnsi: () => TOOL_OPEN,
+  getBgAnsi: () => TOOL_BG,
   bold: (text: string) => text,
 } as unknown as Theme;
 
@@ -742,8 +746,10 @@ describe("renderResult", () => {
     const text = renderLines(
       render({ ...base, preview: "\x1b[31mred\x1b[0m plain" }, false, coloredTheme),
     );
-    // The output's own color, its reset, and the row color re-applied behind the rest of the line.
-    expect(text).toContain(`${RESET}${TOOL_OPEN}\x1b[31mred${RESET}${TOOL_OPEN} plain${RESET}`);
+    // The row's colors, the output's own color, and both re-opened behind the rest of the line.
+    expect(text).toContain(
+      `${TOOL_BG}${TOOL_OPEN}\x1b[31mred${RESET}${TOOL_BG}${TOOL_OPEN} plain${RESET}${TOOL_BG}`,
+    );
   });
 
   it("starts every line of colored output in the row color", () => {
@@ -752,7 +758,51 @@ describe("renderResult", () => {
     );
     const output = text.split("\n").filter((line) => line.includes("one") || line.includes("two"));
     expect(output).toHaveLength(2);
-    for (const line of output) expect(line.startsWith(`${RESET}${TOOL_OPEN}`)).toBe(true);
+    // A wrapped line is prefixed with the codes still open, so the background leads even when the
+    // color is repeated after it.
+    for (const line of output) expect(line.startsWith(TOOL_BG)).toBe(true);
+  });
+
+  it("keeps the row background behind a line that resets its color", () => {
+    const text = renderLines(
+      render({ ...base, preview: "\x1b[31mred\x1b[0m plain" }, false, coloredTheme),
+    );
+    const painted = text.split("\n").find((line) => line.includes("plain"));
+    // The reset the output wrote opens the background again, and the line ends on the background
+    // alone so the row's own padding is tinted too.
+    expect(painted).toContain(`red${RESET}${TOOL_BG}${TOOL_OPEN} plain`);
+    expect(painted?.endsWith(`${RESET}${TOOL_BG}`)).toBe(true);
+    // Nothing the line carries may leave the background closed behind it.
+    for (const rest of painted!.split(RESET).slice(1)) expect(rest.startsWith(TOOL_BG)).toBe(true);
+  });
+
+  it("reopens the row colors after a reset spelled with parameters", () => {
+    const text = renderLines(
+      render({ ...base, preview: "\x1b[31mred\x1b[0;0m after" }, false, coloredTheme),
+    );
+    expect(text).toContain(`red${RESET}${TOOL_BG}${TOOL_OPEN} after`);
+  });
+
+  it("tints the output with the background of the state the row is in", () => {
+    const tinted = {
+      fg: (_color: string, text: string) => text,
+      getFgAnsi: () => TOOL_OPEN,
+      getBgAnsi: (color: string) => `[${color}]`,
+      bold: (text: string) => text,
+    } as unknown as Theme;
+    const painted = (details: BashDetails, isError = false, isPartial = false) => {
+      const component = bashTool.renderResult?.(
+        { content: [{ type: "text" as const, text: "" }], details: details as never },
+        { expanded: false, isPartial },
+        tinted,
+        renderContext({ isError }),
+      );
+      return renderLines(component);
+    };
+
+    expect(painted(base)).toContain("[toolSuccessBg]");
+    expect(painted({ ...base, exitCode: 1 }, true)).toContain("[toolErrorBg]");
+    expect(painted({ ...base, status: "running" }, false, true)).toContain("[toolPendingBg]");
   });
 
   it("leaves the elision row in the row color rather than the output color", () => {
