@@ -480,6 +480,9 @@ class ClippedRows implements Component {
 /** SGR reset, as a command that turns color off writes it. */
 const RESET = "\x1b[0m";
 
+/** A color or style sequence, as the output writes one. */
+const SGR = /\x1b\[[0-9;:]*m/g;
+
 /**
  * The output as the row shows it: one entry per line that has any text, with the part of each line a
  * carriage return left on screen. A terminal rewrites a line in place, so only the last state of it
@@ -519,21 +522,96 @@ function backgroundAnsi(theme: Theme, background: ThemeBg): string {
   }
 }
 
+/** The colors the row holds around the output, and the sequence that opens them after a reset. */
+interface RowColors {
+  repaint: string;
+  background: string;
+  foreground: string;
+}
+
+/** What one color or style sequence asks of the terminal. */
+interface SgrState {
+  /** Whether it returns everything to the terminal default. */
+  reset: boolean;
+  /** Whether it drops the foreground to the terminal default. */
+  noForeground: boolean;
+  /** Whether it drops the background to the terminal default. */
+  noBackground: boolean;
+  /** The parameters it asks for after its last reset, which the row's colors must not drop. */
+  kept: string[];
+}
+
+/**
+ * What a sequence asks of the terminal, read parameter by parameter. An extended color is read for
+ * its own parameters, so the `39` of an indexed color is a color number and not the code that drops
+ * the foreground.
+ */
+function readSgr(sequence: string): SgrState {
+  const params = sequence.slice(2, -1).split(";");
+  const state: SgrState = { reset: false, noForeground: false, noBackground: false, kept: [] };
+  for (let index = 0; index < params.length; index++) {
+    const param = params[index];
+    const code = Number.parseInt(param.split(":")[0], 10);
+    if (code === 38 || code === 48) {
+      // An extended color carries its own parameters: `38;5;n`, `38;2;r;g;b`, or the colon form.
+      const width = param.includes(":") ? 1 : params[index + 1] === "2" ? 5 : 3;
+      if (state.reset) state.kept.push(...params.slice(index, index + width));
+      index += width - 1;
+      continue;
+    }
+    if (Number.isNaN(code) || code === 0) {
+      state.reset = true;
+      state.kept = [];
+      continue;
+    }
+    if (code === 39) {
+      state.noForeground = true;
+      continue;
+    }
+    if (code === 49) {
+      state.noBackground = true;
+      continue;
+    }
+    if (state.reset) state.kept.push(param);
+  }
+  return state;
+}
+
+/**
+ * The row's colors after a sequence the output wrote: a full reset is replaced by them, a code that
+ * drops the foreground or the background is followed by the one it dropped, and the output's own
+ * colors are left where it set them.
+ */
+function restoreRow(sequence: string, colors: RowColors): string {
+  const { reset, noForeground, noBackground, kept } = readSgr(sequence);
+  if (!reset) {
+    const background = noBackground ? colors.background : "";
+    const foreground = noForeground ? colors.foreground : "";
+    return `${sequence}${background}${foreground}`;
+  }
+  return kept.length > 0 ? `${colors.repaint}\x1b[${kept.join(";")}m` : colors.repaint;
+}
+
 /**
  * The row's colors, held around output that carries colors of its own: every line opens them, and
- * every reset the output writes is followed by them again. The background is part of that: a reset
- * clears it as well, and a line that ended on one would leave the row's own padding untinted.
+ * every code the output writes that drops the foreground or the background to the terminal default
+ * is followed by them again. A full reset is replaced rather than followed, and what the output
+ * asked of the terminal after that reset is spelled again, so `\x1b[0;1m` keeps its bold. The
+ * background is part of that: a reset clears it as well, and a line that ended on one would leave
+ * the row's own padding untinted.
  */
 function paintOutput(theme: Theme, text: string, background: ThemeBg): string {
   const ansi = backgroundAnsi(theme, background);
-  const open = `${ansi}${theme.getFgAnsi("toolOutput")}`;
+  const foreground = theme.getFgAnsi("toolOutput");
+  const open = `${ansi}${foreground}`;
   if (open.length === 0) return text;
-  const repaint = `${RESET}${open}`;
+  const colors: RowColors = { repaint: `${RESET}${open}`, background: ansi, foreground };
   const close = `${RESET}${ansi}`;
-  return text
-    .split("\n")
-    .map((line) => `${open}${line.replace(/\x1b\[[0;]*m/g, repaint)}${close}`)
-    .join("\n");
+  const paint = (line: string) => {
+    const body = line.replace(SGR, (sequence) => restoreRow(sequence, colors));
+    return `${open}${body}${close}`;
+  };
+  return text.split("\n").map(paint).join("\n");
 }
 
 /** The preview as the row reads it: empty when the command printed nothing, so no body is drawn. */
