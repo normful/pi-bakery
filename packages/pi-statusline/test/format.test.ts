@@ -54,10 +54,35 @@ describe("formatDuration", () => {
     expect(formatDuration(30_000)).toBe("30.0s");
   });
 
-  it("formats a minute or more as Xm Ys", () => {
-    expect(formatDuration(60_000)).toBe("1m 0s");
-    expect(formatDuration(61_000)).toBe("1m 1s");
-    expect(formatDuration(90_000)).toBe("1m 30s");
+  it("formats minutes as Mm S.Ss", () => {
+    expect(formatDuration(60_000)).toBe("1m 0.0s");
+    expect(formatDuration(61_000)).toBe("1m 1.0s");
+    expect(formatDuration(61_500)).toBe("1m 1.5s");
+    expect(formatDuration(90_000)).toBe("1m 30.0s");
+    expect(formatDuration(119_600)).toBe("1m 59.6s");
+    expect(formatDuration(3_599_996)).toBe("59m 59.9s");
+  });
+
+  it("formats hours as Hh Mm S.Ss", () => {
+    expect(formatDuration(3_600_000)).toBe("1h 0m 0.0s");
+    expect(formatDuration(3_630_450)).toBe("1h 0m 30.4s");
+    expect(formatDuration(5_400_000)).toBe("1h 30m 0.0s");
+    expect(formatDuration(23_999_999)).toBe("6h 39m 59.9s");
+  });
+
+  it("formats days as Dd Hh Mm S.Ss", () => {
+    expect(formatDuration(86_400_000)).toBe("1d 0h 0m 0.0s");
+    expect(formatDuration(86_430_450)).toBe("1d 0h 0m 30.4s");
+    expect(formatDuration(172_800_000)).toBe("2d 0h 0m 0.0s");
+    expect(formatDuration(2_592_000_000)).toBe("30d 0h 0m 0.0s");
+  });
+
+  it("never lets a floored unit reach its own base", () => {
+    // Regression: 119.6s used to render "1m 60s", and 59.999s rendered "60.0s".
+    expect(formatDuration(119_600)).toBe("1m 59.6s");
+    expect(formatDuration(59_999)).toBe("59.9s");
+    expect(formatDuration(3_599_999)).toBe("59m 59.9s");
+    expect(formatDuration(86_399_999)).toBe("23h 59m 59.9s");
   });
 });
 

@@ -116,11 +116,20 @@ export const formatTokens = (n: number): string => {
   return `${n}`;
 };
 
+/**
+ * Elapsed time with a tenth-of-a-second seconds field, prefixed by minutes, hours
+ * and days as the magnitude grows. Every unit is floored from integer components,
+ * so the seconds field can never reach 60.
+ */
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  const rem = s - m * 60;
-  return `${m}m ${rem.toFixed(0)}s`;
+  const totalSeconds = Math.floor(ms / 1000);
+  const seconds = `${totalSeconds % 60}.${Math.floor((ms % 1000) / 100)}s`;
+  if (totalSeconds < 60) return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  if (totalSeconds < 3600) return `${minutes}m ${seconds}`;
+  const hours = Math.floor(totalSeconds / 3600);
+  if (totalSeconds < 86400) return `${hours}h ${minutes % 60}m ${seconds}`;
+  const days = Math.floor(totalSeconds / 86400);
+  return `${days}d ${hours % 24}h ${minutes % 60}m ${seconds}`;
 }

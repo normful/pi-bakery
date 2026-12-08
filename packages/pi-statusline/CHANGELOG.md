@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The elapsed timer reads `1m 59.6s`, `1h 30m 0.0s`, `30d 0h 0m 0.0s` instead of counting minutes without bound (`60m 0s`, `1440m 0s`), and no longer prints `1m 60s` at the minute boundary.
 - The elapsed timer updates every 250 ms instead of 800 ms, and its interval is unref'd so it cannot hold the process open.
 - The elapsed timer now repaints on its own. It used to update a variable without asking the TUI for a frame, so it froze during long tool runs and while waiting for the first token.
 - Live CPS is measured against the start of the current phase instead of the start of the whole message, so a long thinking block no longer suppresses the text output rate.
