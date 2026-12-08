@@ -1,9 +1,9 @@
 # Screenshot capture
 
-tuishot scenes for the four screenshots that `pi.image` in
-`packages/pi-*/package.json` points at. `tuishot` spawns the real pi TUI under a
-PTY, waits on rendered text rather than a sleep, types into it, and rasterizes
-the captured cell grid.
+tuishot scenes for the screenshots that `pi.image` in
+`packages/pi-*/package.json` points at, plus the second pi-socrates shot in that
+package's README. `tuishot` spawns the real pi TUI under a PTY, waits on rendered
+text rather than a sleep, types into it, and rasterizes the captured cell grid.
 
     bunx @tuishot/cli@0.2.1 run <scene.toml>
 
@@ -18,7 +18,8 @@ committed PNGs.
 | `auto-suggest-skill.toml` | `../auto-suggest-skill.png` | the real `~/.pi/agent` stats file     |
 | `background-bash.toml`    | `../background-bash.png`    | one real model call; nondeterministic |
 | `parrot.toml`             | `../parrot.png`             | a regenerated seed session (below)    |
-| `socrates.toml`           | `../socrates.png`           | one real model call; nondeterministic |
+| `socrates.toml`           | `../socrates.png`           | seeded fixture; one real model call   |
+| `socrates-tabs.toml`      | `../socrates-tabs.png`      | seeded fixture; one real model call   |
 
 ## Path rules
 
@@ -28,14 +29,37 @@ failed with `screenshots/tools/node_modules/.bin/pi: No such file or directory`
 until its program became absolute; the same relative form is what
 `auto-suggest-skill.toml` and `parrot.toml` use, which is an earlier note in this
 file claiming the opposite and worth re-checking before either is re-run.
-Relative `cwd` and `output_dir` _do_ resolve from the scene file's directory, and
-so do `command` _arguments_: `background-bash.toml` names
-`packages/pi-background-bash/src/index.ts` relative to the repo root.
+Relative `cwd` and `output_dir` resolve from the scene file's directory.
+`command` _arguments_ resolve from the resolved `cwd`, not from the scene file:
+`socrates.toml` with `cwd = "/private/tmp/my-app"` failed on a relative
+`-e packages/pi-socrates/src/index.ts` with
+`Extension path does not exist: /private/tmp/my-app/packages/pi-socrates/src/index.ts`.
+`background-bash.toml` gets away with a relative `-e` only because its `cwd`
+is the repo root, which is where that path lives.
 
 The `fallback_fonts` are host paths. macOS: Hack Nerd Font Mono plus
 `/System/Library/Fonts/Apple Symbols.ttf`. Without them the bundled JetBrains
 Mono renders pi's `⟐` thinking marker (U+27D0) and nvim's statusline icons as
 tofu.
+
+## Seeding the pi-socrates scenes
+
+    node screenshots/tools/seed-socrates-scene.mjs
+
+Writes two things the socrates scenes cannot get from the repo:
+
+- `/private/tmp/shots/agent` — the user's `~/.pi/agent` with
+  `npm:@normful/pi-socrates` removed from `settings.json.packages`. The installed
+  0.2.x package and the local source cannot both load: pi exits with
+  `Tool "socrates" conflicts with …/packages/pi-socrates/src/index.ts`. The dir is
+  a copy of the top-level files and a symlink of the big subdirectories, so auth
+  keeps working without touching `~/.pi/agent`.
+- `/private/tmp/my-app` — an empty directory with `package.json`, `CHANGELOG.md`
+  and `README.md`. Without a changelog the model fills the picker's context with
+  guesses about an empty project.
+
+`home = "/private/tmp"` in the scene is what makes the statusline print
+`~/my-app`; the real home would print the abbreviated `/private/tmp/…` path.
 
 ## Regenerating the parrot seed
 
@@ -75,9 +99,10 @@ message; this seeds one instead of paying for a model call.
 
 ## Verification
 
-    file ../auto-suggest-skill.png ../background-bash.png ../parrot.png ../socrates.png
+    file ../auto-suggest-skill.png ../background-bash.png ../parrot.png \
+         ../socrates.png ../socrates-tabs.png
 
-Expect 1744x904, 2064x864, 2064x1264 and 2264x864. Three traps:
+Expect 1744x904, 2064x864, 2064x1264, 2264x824 and 2264x624. Traps:
 
 - `--no-extensions` (and its short form `-ne`) looks like the clean way to keep
   startup warnings out of the transcript. It was tried for background-bash: the
@@ -90,9 +115,11 @@ Expect 1744x904, 2064x864, 2064x1264 and 2264x864. Three traps:
   run produces no row. `-ne` is not the fix (above); uninstall the package, or
   point the scene at a copy of the agent dir whose `settings.json` and
   `settings-extensions.json` leave that one package out.
-- The socrates crop is anchored to the grid, not to the picker, so a re-run whose
-  answer is longer or shorter moves the question block. Check the name of the
-  selected option and the question before keeping the frame, and adjust `y`.
+- The socrates crop starts at the prompt row and runs to the statusline, so a
+  re-run whose picker is taller pushes the prompt row out of frame instead of
+  moving the crop. Check the frame before keeping it, and adjust `y`. The picker
+  only draws when the model picks one of the seeded items, so a run that asks
+  something else comes back without a picker at all.
 - The background-bash crop is anchored to the top of the grid, and two things move
   the transcript under it. The model's reasoning between the prompt and the row
   measured 1 to 5 lines; eight would push the stop command out of the frame. And

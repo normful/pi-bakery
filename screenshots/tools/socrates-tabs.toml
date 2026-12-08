@@ -1,0 +1,65 @@
+version = 1
+[defaults]
+size = "110x40"
+timeout = "240s"
+output_dir = ".."
+formats = ["png"]
+scale = 2
+fallback_fonts = [
+  "/Users/norman/Library/Fonts/HackNerdFontMono-Regular.ttf",
+  "/Users/norman/Library/Fonts/HackNerdFontMono-Bold.ttf",
+  "/System/Library/Fonts/Apple Symbols.ttf",
+]
+[[scene]]
+name = "socrates-tabs"
+# Second question shape: two questions, answered, on the Submit tab. Same fixture and
+# agent dir as socrates.toml (seed-socrates-scene.mjs writes both).
+command = [
+  "/Users/norman/code/pi-bakery/node_modules/.bin/pi",
+  "--agent-dir",
+  "/private/tmp/shots/agent",
+  "-e",
+  "/Users/norman/code/pi-bakery/packages/pi-socrates/src/index.ts",
+  "--offline",
+  "--no-context-files",
+  "--tui-mode",
+  "fullscreen",
+  "--thinking",
+  "off",
+  "--session-dir",
+  "/private/tmp/shots/sessions",
+  "--system-prompt",
+  "You are a concise coding assistant. Answer from the conversation; do not read files or run commands. Keep picker option labels short.",
+]
+home = "/private/tmp"
+cwd = "/private/tmp/my-app"
+env = { TERM = "xterm-256color", COLORTERM = "truecolor", LANG = "en_US.UTF-8" }
+[[scene.step]]
+wait_text = "my-app"
+timeout = "60s"
+[[scene.step]]
+wait_stable = "3s"
+# Both questions must be single-choice: Enter on a single-choice tab answers it and
+# advances, so the two Enter presses land on Submit without knowing the question text.
+[[scene.step]]
+type = "The project has three open items: the session-cookie bug, a docs update, and the release cut. Ask me two questions, each with a recommended single choice: which item to start with, and whether the release is patch or minor."
+[[scene.step]]
+key = "enter"
+[[scene.step]]
+wait_text = "ctrl+c cancel"
+timeout = "240s"
+[[scene.step]]
+key = "enter"
+# A filled tab marker means the first answer registered; the second Enter then answers
+# the remaining question and lands on Submit.
+[[scene.step]]
+wait_text = "■"
+timeout = "30s"
+[[scene.step]]
+key = "enter"
+[[scene.step]]
+wait_text = "Review answers"
+timeout = "30s"
+[[scene.step]]
+shot = "socrates-tabs"
+crop = { x = 0, y = 26, width = 110, height = 14 }
