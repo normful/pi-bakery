@@ -1,14 +1,16 @@
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import {
   OTHER_OPTION,
-  appendRecommendedTagToOptionLabels,
   buildSingleSelectionResult,
+  isRecommendedOption,
   type AskQuestion,
   type AskSelection,
 } from "./ask-logic.js";
+import { keyActionHint, keyPairHint } from "./ask-key-hints.js";
+import { createAskKeybindings } from "./ask-keybindings.js";
+import type { AskUiOptions } from "./ask-ui-options.js";
 import {
-  alertUser,
   appendOptionRow,
   appendQuestionBlock,
   clampOptionIndex,
@@ -29,201 +31,208 @@ interface InlineSelectionResult {
 export async function askSingleQuestionWithInlineNote(
   ui: ExtensionUIContext,
   questionInput: AskQuestion,
+  options: AskUiOptions = {},
 ): Promise<AskSelection> {
-  const baseOptionLabels = questionInput.options.map((option) => option.label);
-  const optionLabelsWithRecommendedTag = appendRecommendedTagToOptionLabels(
-    baseOptionLabels,
-    questionInput.recommended,
-  );
-  const selectableOptionLabels = [...optionLabelsWithRecommendedTag, OTHER_OPTION];
-  const initialCursorIndex = clampOptionIndex(
-    questionInput.recommended,
-    optionLabelsWithRecommendedTag.length,
-  );
+  const optionLabels = questionInput.options.map((option) => option.label);
+  const selectableOptionLabels = [...optionLabels, OTHER_OPTION];
+  const recommendedIndex = questionInput.recommended;
+  const initialCursorIndex = clampOptionIndex(recommendedIndex, optionLabels.length);
 
-  alertUser();
-  const result = await ui.custom<InlineSelectionResult>((tui, theme, _keybindings, done) => {
-    let cursorOptionIndex = initialCursorIndex;
-    let isNoteEditorOpen = false;
-    const cache = createRenderCache();
-    const noteByOptionIndex = new Map<number, string>();
+  const result = await ui.custom<InlineSelectionResult>(
+    (tui, theme, keybindings, done) => {
+      const askKeybindings = createAskKeybindings(keybindings);
+      let cursorOptionIndex = initialCursorIndex;
+      let isNoteEditorOpen = false;
+      let settled = false;
+      const cache = createRenderCache();
+      const noteByOptionIndex = new Map<number, string>();
 
-    const noteEditor = createOptionNoteEditor(tui, theme);
-    const markdownTheme = createMarkdownTheme(theme);
+      const noteEditor = createOptionNoteEditor(tui, theme);
+      const markdownTheme = createMarkdownTheme(theme);
 
-    const rerender = () => requestRerender(tui, cache);
+      const finish = (value: InlineSelectionResult) => {
+        if (settled) return;
+        settled = true;
+        options.signal?.removeEventListener("abort", cancelOnAbort);
+        done(value);
+      };
 
-    const getRawNoteForOption = (optionIndex: number): string =>
-      noteByOptionIndex.get(optionIndex) ?? "";
-    const getTrimmedNoteForOption = (optionIndex: number): string =>
-      getRawNoteForOption(optionIndex).trim();
-
-    const loadCurrentNoteIntoEditor = () => {
-      noteEditor.setText(getRawNoteForOption(cursorOptionIndex));
-    };
-
-    const saveCurrentNoteFromEditor = (value: string) => {
-      noteByOptionIndex.set(cursorOptionIndex, value);
-    };
-
-    const submitCurrentSelection = (selectedOptionLabel: string, note: string) => {
-      done({
-        cancelled: false,
-        selectedOption: selectedOptionLabel,
-        note,
-      });
-    };
-
-    noteEditor.onChange = (value) => {
-      saveCurrentNoteFromEditor(value);
-    };
-
-    noteEditor.onSubmit = (value) => {
-      saveCurrentNoteFromEditor(value);
-      const selectedOptionLabel = selectableOptionLabels[cursorOptionIndex];
-      const trimmedNote = value.trim();
-
-      if (selectedOptionLabel === OTHER_OPTION && !trimmedNote) {
-        rerender();
-        return;
-      }
-
-      submitCurrentSelection(selectedOptionLabel, trimmedNote);
-    };
-
-    const render = (width: number): string[] => {
-      if (cache.cachedRenderedLines && cache.cachedRenderedWidth === width)
-        return cache.cachedRenderedLines;
-
-      const renderedLines: string[] = [];
-      const addLine = (line: string) => renderedLines.push(truncateToWidth(line, width));
-
-      addLine(theme.fg("accent", "─".repeat(width)));
-      appendQuestionBlock(
-        renderedLines,
-        questionInput.question,
-        questionInput.markdownCtx,
-        width,
-        markdownTheme,
-        (text) => theme.fg("syntaxString", text),
-      );
-
-      const activeEditingCursorIndex = isNoteEditorOpen
-        ? linearCursorIndexOf(noteEditor)
-        : undefined;
-      for (let optionIndex = 0; optionIndex < selectableOptionLabels.length; optionIndex++) {
-        const isCursorOption = optionIndex === cursorOptionIndex;
-        appendOptionRow(renderedLines, {
-          optionLabel: selectableOptionLabels[optionIndex] as string,
-          rawNote: getRawNoteForOption(optionIndex),
-          isCursorOption,
-          isSelected: false,
-          isEditingThisOption: isNoteEditorOpen && isCursorOption,
-          width,
-          markdownTheme,
-          theme,
-          editingCursorIndex: activeEditingCursorIndex,
-          styleFor: (isCursor) => ({
-            marker: `${isCursor ? "●" : "○"} `,
-            color: isCursor ? "accent" : "text",
-          }),
-        });
-      }
-
-      renderedLines.push("");
-
-      if (isNoteEditorOpen) {
-        addLine(
-          theme.fg(
-            "customMessageLabel",
-            " Typing note inline • Enter submit • Tab/Esc stop editing • F7 clear text",
-          ),
-        );
-      } else if (getTrimmedNoteForOption(cursorOptionIndex).length > 0) {
-        addLine(
-          theme.fg(
-            "customMessageLabel",
-            " ↑↓ move • Enter submit • Tab edit note • F6 exit entirely",
-          ),
-        );
+      const cancelOnAbort = () => finish({ cancelled: true });
+      if (options.signal?.aborted) {
+        cancelOnAbort();
       } else {
-        addLine(
-          theme.fg(
-            "customMessageLabel",
-            " ↑↓ move • Enter submit • Tab add note • F6 exit entirely",
-          ),
-        );
+        options.signal?.addEventListener("abort", cancelOnAbort);
       }
 
-      addLine(theme.fg("accent", "─".repeat(width)));
-      cache.cachedRenderedLines = renderedLines;
-      cache.cachedRenderedWidth = width;
-      return renderedLines;
-    };
+      const rerender = () => requestRerender(tui, cache);
 
-    const handleInput = (data: string) => {
-      if (matchesKey(data, Key.ctrl("c"))) {
-        done({ cancelled: true });
-        return;
-      }
+      const getRawNoteForOption = (optionIndex: number): string =>
+        noteByOptionIndex.get(optionIndex) ?? "";
+      const getTrimmedNoteForOption = (optionIndex: number): string =>
+        getRawNoteForOption(optionIndex).trim();
 
-      if (isNoteEditorOpen) {
-        handleNoteEditorInput(data, noteEditor, {
-          onCloseEditor: () => {
-            isNoteEditorOpen = false;
-          },
-          requestRerender: rerender,
+      const loadCurrentNoteIntoEditor = () => {
+        noteEditor.setText(getRawNoteForOption(cursorOptionIndex));
+      };
+
+      const saveCurrentNoteFromEditor = (value: string) => {
+        noteByOptionIndex.set(cursorOptionIndex, value);
+      };
+
+      const submitCurrentSelection = (selectedOptionLabel: string, note: string) => {
+        finish({
+          cancelled: false,
+          selectedOption: selectedOptionLabel,
+          note,
         });
-        return;
-      }
+      };
 
-      if (matchesKey(data, Key.up)) {
-        cursorOptionIndex = Math.max(0, cursorOptionIndex - 1);
-        rerender();
-        return;
-      }
-      if (matchesKey(data, Key.down)) {
-        cursorOptionIndex = Math.min(selectableOptionLabels.length - 1, cursorOptionIndex + 1);
-        rerender();
-        return;
-      }
+      noteEditor.onChange = (value) => {
+        saveCurrentNoteFromEditor(value);
+      };
 
-      if (matchesKey(data, Key.tab)) {
-        isNoteEditorOpen = true;
-        loadCurrentNoteIntoEditor();
-        rerender();
-        return;
-      }
-
-      if (matchesKey(data, Key.enter)) {
-        const selectedOptionLabel = selectableOptionLabels[cursorOptionIndex];
-        const trimmedNote = getTrimmedNoteForOption(cursorOptionIndex);
+      noteEditor.onSubmit = (value) => {
+        saveCurrentNoteFromEditor(value);
+        const selectedOptionLabel = selectableOptionLabels[cursorOptionIndex] as string;
+        const trimmedNote = value.trim();
 
         if (selectedOptionLabel === OTHER_OPTION && !trimmedNote) {
+          rerender();
+          return;
+        }
+
+        submitCurrentSelection(selectedOptionLabel, trimmedNote);
+      };
+
+      const render = (width: number): string[] => {
+        if (cache.cachedRenderedLines && cache.cachedRenderedWidth === width)
+          return cache.cachedRenderedLines;
+
+        const renderedLines: string[] = [];
+        const addLine = (line: string) => renderedLines.push(truncateToWidth(line, width));
+
+        addLine(theme.fg("accent", "─".repeat(width)));
+        appendQuestionBlock(
+          renderedLines,
+          questionInput.question,
+          questionInput.markdownCtx,
+          width,
+          markdownTheme,
+          (text) => theme.fg("syntaxString", text),
+        );
+
+        const activeEditingCursorIndex = isNoteEditorOpen
+          ? linearCursorIndexOf(noteEditor)
+          : undefined;
+        for (let optionIndex = 0; optionIndex < selectableOptionLabels.length; optionIndex++) {
+          const isCursorOption = optionIndex === cursorOptionIndex;
+          appendOptionRow(renderedLines, {
+            optionLabel: selectableOptionLabels[optionIndex] as string,
+            rawNote: getRawNoteForOption(optionIndex),
+            isCursorOption,
+            isSelected: false,
+            isRecommended: isRecommendedOption(optionIndex, recommendedIndex),
+            isEditingThisOption: isNoteEditorOpen && isCursorOption,
+            width,
+            markdownTheme,
+            theme,
+            editingCursorIndex: activeEditingCursorIndex,
+            styleFor: (isCursor) => ({
+              marker: `${isCursor ? "●" : "○"} `,
+              color: isCursor ? "accent" : "text",
+            }),
+          });
+        }
+
+        renderedLines.push("");
+
+        if (isNoteEditorOpen) {
+          addLine(
+            theme.fg(
+              "customMessageLabel",
+              ` Typing note inline • ${keyActionHint(askKeybindings, "tui.select.confirm", "submit")} • ${keyActionHint(askKeybindings, "socrates.note", "stop editing")} • ${keyActionHint(askKeybindings, "socrates.clearNote", "clear text")}`,
+            ),
+          );
+        } else {
+          const noteAction =
+            getTrimmedNoteForOption(cursorOptionIndex).length > 0 ? "edit note" : "add note";
+          addLine(
+            theme.fg(
+              "customMessageLabel",
+              ` ${keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move")} • ${keyActionHint(askKeybindings, "tui.select.confirm", "submit")} • ${keyActionHint(askKeybindings, "socrates.note", noteAction)} • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
+            ),
+          );
+        }
+
+        addLine(theme.fg("accent", "─".repeat(width)));
+        cache.cachedRenderedLines = renderedLines;
+        cache.cachedRenderedWidth = width;
+        return renderedLines;
+      };
+
+      const handleInput = (data: string) => {
+        if (askKeybindings.matches(data, "socrates.cancel")) {
+          finish({ cancelled: true });
+          return;
+        }
+
+        if (isNoteEditorOpen) {
+          handleNoteEditorInput(data, noteEditor, askKeybindings, {
+            onCloseEditor: () => {
+              isNoteEditorOpen = false;
+            },
+            requestRerender: rerender,
+          });
+          return;
+        }
+
+        if (askKeybindings.matches(data, "tui.select.up")) {
+          cursorOptionIndex = Math.max(0, cursorOptionIndex - 1);
+          rerender();
+          return;
+        }
+        if (askKeybindings.matches(data, "tui.select.down")) {
+          cursorOptionIndex = Math.min(selectableOptionLabels.length - 1, cursorOptionIndex + 1);
+          rerender();
+          return;
+        }
+
+        if (askKeybindings.matches(data, "socrates.note")) {
           isNoteEditorOpen = true;
           loadCurrentNoteIntoEditor();
           rerender();
           return;
         }
 
-        submitCurrentSelection(selectedOptionLabel, trimmedNote);
-        return;
-      }
+        if (askKeybindings.matches(data, "tui.select.confirm")) {
+          const selectedOptionLabel = selectableOptionLabels[cursorOptionIndex];
+          const trimmedNote = getTrimmedNoteForOption(cursorOptionIndex);
 
-      if (matchesKey(data, Key.f6)) {
-        done({ cancelled: true });
-      }
-    };
+          if (selectedOptionLabel === OTHER_OPTION && !trimmedNote) {
+            isNoteEditorOpen = true;
+            loadCurrentNoteIntoEditor();
+            rerender();
+            return;
+          }
 
-    return {
-      render,
-      invalidate: () => {
-        cache.cachedRenderedLines = undefined;
-        cache.cachedRenderedWidth = undefined;
-      },
-      handleInput,
-    };
-  });
+          submitCurrentSelection(selectedOptionLabel, trimmedNote);
+        }
+      };
+
+      return {
+        render,
+        invalidate: () => {
+          cache.cachedRenderedLines = undefined;
+          cache.cachedRenderedWidth = undefined;
+        },
+        dispose: () => {
+          options.signal?.removeEventListener("abort", cancelOnAbort);
+        },
+        handleInput,
+      };
+    },
+    { blocked: options.blocked },
+  );
 
   if (result.cancelled || !result.selectedOption) {
     return { selectedOptions: [] };

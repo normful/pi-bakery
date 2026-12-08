@@ -7,12 +7,13 @@ import { createHarness, loadBuiltInTheme } from "./harness.js";
 import type { Harness } from "./harness.js";
 import { askSingleQuestionWithInlineNote } from "../../src/ask-inline-ui.js";
 import { askQuestionsWithTabs } from "../../src/ask-tabs-ui.js";
+import { testKeybindings } from "../support/keybindings.js";
 
 const DOWN = "[B";
 const RIGHT = "[C";
 const ENTER = "\r";
 const CTRL_C = "";
-const F6 = "[17~";
+const CANCEL = "";
 
 const harnesses: Harness[] = [];
 afterEach(() => {
@@ -232,7 +233,7 @@ describe("integration: cancel, validation, non-TUI guard (INT-4)", () => {
 
     expect(h.customCallCount()).toBe(0);
     const texts = toolResultText(h.session.sessionManager.getBranch());
-    expect(texts.some((t) => t.includes("Validation errors"))).toBe(true);
+    expect(texts.some((t) => t.includes("Fix these parameters"))).toBe(true);
   });
 
   it("refuses in print mode without invoking the UI", async () => {
@@ -244,11 +245,11 @@ describe("integration: cancel, validation, non-TUI guard (INT-4)", () => {
 
     expect(h.customCallCount()).toBe(0);
     const texts = toolResultText(h.session.sessionManager.getBranch());
-    expect(texts.some((t) => t.includes("requires interactive mode"))).toBe(true);
+    expect(texts.some((t) => t.includes("interactive terminal UI"))).toBe(true);
   });
 
-  it("cancels the tab flow via F6", async () => {
-    const h = await createHarness({ mode: "tui", keystrokeScripts: [[F6]] });
+  it("cancels the tab flow with the cancel key", async () => {
+    const h = await createHarness({ mode: "tui", keystrokeScripts: [[CANCEL]] });
     harnesses.push(h);
 
     h.faux.setResponses([
@@ -300,7 +301,7 @@ describe("integration: render width safety (INT-5)", () => {
               kb: unknown,
               done: (v: unknown) => void,
             ) => Promise<{ render: (w: number) => string[] }>
-          )(tui, theme, {}, (v: unknown) => {
+          )(tui, theme, testKeybindings(), (v: unknown) => {
             result = v;
           });
           wideSingle = component.render(93);
@@ -335,7 +336,7 @@ describe("integration: render width safety (INT-5)", () => {
               kb: unknown,
               done: (v: unknown) => void,
             ) => Promise<{ render: (w: number) => string[] }>
-          )(tui, theme, {}, () => {});
+          )(tui, theme, testKeybindings(), () => {});
           wideTabs = component.render(93);
           narrowTabs = component.render(79);
           return {

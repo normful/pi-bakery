@@ -1,6 +1,6 @@
 {
   "name": "@normful/pi-socrates",
-  "version": "0.2.1",
+  "version": "1.0.0",
   "private": false,
   "description": "Ask the user questions via a Pi tool",
   "keywords": [

@@ -1,8 +1,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
-import { formatSelection, type AskQuestion } from "./ask-logic.js";
+import {
+  blockedStatusForQuestion,
+  blockedStatusForQuestionCount,
+  type AskBlockedStatus,
+} from "./ask-blocked.js";
+import { formatSelection, type AskQuestion, type QuestionResult } from "./ask-logic.js";
 import { sanitizeForInlineDisplay } from "./ask-inline-note.js";
 import { askSingleQuestionWithInlineNote } from "./ask-inline-ui.js";
+import { renderAskCall, renderAskResult, type AskDetails } from "./ask-render.js";
 import { askQuestionsWithTabs } from "./ask-tabs-ui.js";
 
 const OptionItemSchema = Type.Object({
@@ -38,15 +44,6 @@ const AskParamsSchema = Type.Object({
 });
 
 type AskParams = Static<typeof AskParamsSchema>;
-
-interface QuestionResult {
-  id: string;
-  question: string;
-  options: string[];
-  multi: boolean;
-  selectedOptions: string[];
-  customInput?: string;
-}
 
 function validateQuestions(questions: AskParams["questions"]): string[] {
   const errors: string[] = [];
@@ -163,62 +160,72 @@ function toQuestionResult(
   };
 }
 
+function errorResult(text: string) {
+  return {
+    content: [{ type: "text" as const, text }],
+    details: { results: [] } satisfies AskDetails,
+    isError: true,
+  };
+}
+
+function blockedStatusFor(questions: AskParams["questions"]): AskBlockedStatus {
+  if (questions.length === 1) {
+    return blockedStatusForQuestion(questions[0].question);
+  }
+  return blockedStatusForQuestionCount(questions.length);
+}
+
 export default function askExtension(pi: ExtensionAPI) {
-  pi.registerTool({
+  pi.registerTool<typeof AskParamsSchema, AskDetails>({
     name: ASK_TOOL_NAME,
     label: ASK_TOOL_NAME,
     description: ASK_TOOL_DESCRIPTION,
+    promptSnippet: "Collect the user's answers before continuing",
+    promptGuidelines: [
+      "Ask the user with the socrates tool rather than writing questions in your reply.",
+    ],
     parameters: AskParamsSchema,
     // Asking the user is not something another tool may do on the model's behalf.
     exposure: "model-only",
     annotations: { readOnlyHint: true },
     // One prompt at a time: concurrent calls would race for the same terminal UI.
     executionMode: "sequential",
+    renderShell: "self",
+    renderCall: renderAskCall,
+    renderResult: renderAskResult,
 
-    async execute(_toolCallId, params: AskParams, _signal, _onUpdate, ctx) {
-      if (!ctx.hasUI) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: "Error: tool requires interactive mode",
-            },
-          ],
-          details: {},
-        };
+    async execute(_toolCallId, params: AskParams, signal, _onUpdate, ctx) {
+      if (ctx.mode !== "tui") {
+        return errorResult(
+          "socrates needs pi's interactive terminal UI, and this session is not running one. Do not call it here; ask the user in your reply instead.",
+        );
       }
 
       if (params.questions.length === 0) {
-        return {
-          content: [{ type: "text", text: "Error: questions must not be empty" }],
-          details: {},
-        };
+        return errorResult(
+          "questions must contain at least one question. Call socrates again with one or more questions.",
+        );
       }
 
       const validationErrors = validateQuestions(params.questions);
       if (validationErrors.length > 0) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Validation errors:\n${validationErrors.map((e) => `  - ${e}`).join("\n")}`,
-            },
-          ],
-          details: {},
-        };
+        return errorResult(
+          `Fix these parameters and call socrates again:\n${validationErrors.map((e) => `  - ${e}`).join("\n")}`,
+        );
       }
 
       const questions: AskQuestion[] = params.questions;
+      const blocked = blockedStatusFor(questions);
 
-      if (questions.length === 1) {
-        const q = questions[0] as AskQuestion;
-        tellHerdrWeHaveAQuestion(pi);
-        try {
+      tellHerdrWeHaveAQuestion(pi);
+      try {
+        if (questions.length === 1) {
+          const q = questions[0] as AskQuestion;
           const selection = q.multi
-            ? ((await askQuestionsWithTabs(ctx.ui, [q])).selections[0] ?? {
+            ? ((await askQuestionsWithTabs(ctx.ui, [q], { signal, blocked })).selections[0] ?? {
                 selectedOptions: [],
               })
-            : await askSingleQuestionWithInlineNote(ctx.ui, q);
+            : await askSingleQuestionWithInlineNote(ctx.ui, q, { signal, blocked });
           const result = toQuestionResult(q, selection);
           return {
             content: [{ type: "text", text: buildAskSessionContent([result]) }],
@@ -226,14 +233,9 @@ export default function askExtension(pi: ExtensionAPI) {
               results: [result],
             },
           };
-        } finally {
-          tellHerdrWeAreDone(pi);
         }
-      }
 
-      tellHerdrWeHaveAQuestion(pi);
-      try {
-        const tabResult = await askQuestionsWithTabs(ctx.ui, questions);
+        const tabResult = await askQuestionsWithTabs(ctx.ui, questions, { signal, blocked });
         const results = questions.map((q, i) =>
           toQuestionResult(q, tabResult.selections[i] ?? { selectedOptions: [] }),
         );

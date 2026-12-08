@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-08
+
+### Breaking Changes
+
+- Every key is a configurable keybinding. `socrates.cancel` (`ctrl+c`), `socrates.note` (`tab`), `socrates.clearNote` (`shift+tab`), `socrates.closeNote` (`escape`), and `socrates.tab.previous` / `socrates.tab.next` (`left` / `right`) are new; movement and confirm use Pi's `tui.select.*` actions. F6 and F7 are gone.
+- The picker only runs in the interactive terminal UI. Other modes get an error result instead of a crash.
+- Answers carry the model's labels untouched: a label that already ends with ` (Recommended)` is no longer stripped.
+
+### Added
+
+- `promptSnippet` and a `promptGuidelines` bullet, so the tool appears in the system prompt's available-tools list.
+- Program status (OSC 7501) while the picker waits, naming the question or the question count.
+- Custom rendering for the tool call and its answers, with `renderShell: "self"`; the row paints its own pending, success, and error background.
+- A `★` marker for the recommended option, drawn outside the answer text.
+
+### Changed
+
+- Failure results set `isError: true` and tell the model how to fix the call.
+- Aborting the run closes the picker and returns a cancelled answer instead of leaving the tool call pending.
+
+### Fixed
+
+- A failed call showed an empty error row instead of the failure message.
+- The tool crashed under `--mode rpc`, where custom components are unavailable.
+- Notes and options were lossy when a label itself ended with ` (Recommended)`.
+
 ## [0.2.1] - 2026-12-05
 
 Rebuilt against Pi 1.8.0, whose `Markdown.render()` returns `readonly string[]`. Rendering behavior is unchanged.
@@ -32,6 +58,7 @@ Rebuilt against Pi 1.8.0, whose `Markdown.render()` returns `readonly string[]`.
 - Structured `socrates` tool for asking the user questions with a single-select picker, multi-select and multi-question tab flows with a Submit review tab, and inline note editing.
 
 [Unreleased]: https://github.com/normful/pi-bakery/commits/main/packages/pi-socrates
+[1.0.0]: https://www.npmjs.com/package/@normful/pi-socrates/v/1.0.0
 [0.2.1]: https://www.npmjs.com/package/@normful/pi-socrates/v/0.2.1
 [0.2.0]: https://www.npmjs.com/package/@normful/pi-socrates/v/0.2.0
 [0.1.1]: https://www.npmjs.com/package/@normful/pi-socrates/v/0.1.1

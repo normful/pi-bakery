@@ -3,6 +3,7 @@ import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { AskQuestion } from "../src/ask-logic.js";
 import { askSingleQuestionWithInlineNote } from "../src/ask-inline-ui.js";
 import { askQuestionsWithTabs, formatSelectionForSubmitReview } from "../src/ask-tabs-ui.js";
+import { testKeybindings } from "./support/keybindings.js";
 
 function singleQuestion(over: Partial<AskQuestion> = {}): AskQuestion {
   return {
@@ -53,7 +54,7 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(26);
         component.handleInput("\u001b[B");
         component.handleInput("\r");
@@ -92,7 +93,7 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(40);
         component.handleInput("	");
         component.handleInput("draft");
@@ -123,18 +124,18 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(80);
         component.handleInput("\t");
         component.handleInput("x");
         component.handleInput("\t");
         const withSavedNote = component.render(80).join("\n");
-        expect(withSavedNote).toContain("Tab edit note");
+        expect(withSavedNote).toContain("edit note");
         component.handleInput("\u001b[A");
         component.handleInput("\u001b[B");
         component.invalidate();
         component.render(80);
-        component.handleInput("\u001b[17~");
+        component.handleInput("\u0003");
         return result;
       },
     } as unknown as ExtensionUIContext;
@@ -151,7 +152,7 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
     expect(result).toEqual({ selectedOptions: [] });
   });
 
-  it("clears inline note text with F7 in note editor and cancels", async () => {
+  it("submits the option without a note after the clear-note key", async () => {
     const ui = {
       custom: async (factory: any) => {
         const tui = { requestRender() {} };
@@ -161,23 +162,23 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(40);
         component.handleInput("\t");
         for (const ch of "note") component.handleInput(ch);
-        component.handleInput("\u001b[18~");
+        component.handleInput("\u001b[Z");
         component.handleInput("\t");
-        component.handleInput("\u001b[17~");
+        component.handleInput("\r");
         return result;
       },
     } as unknown as ExtensionUIContext;
 
     const result = await askSingleQuestionWithInlineNote(
       ui,
-      singleQuestion({ id: "f7", question: "F7 clear test", options: [{ label: "A" }] }),
+      singleQuestion({ id: "clear", question: "Clear note test", options: [{ label: "A" }] }),
     );
 
-    expect(result).toEqual({ selectedOptions: [] });
+    expect(result).toEqual({ selectedOptions: ["A"] });
   });
 
   it("submits selected predefined option with Enter", async () => {
@@ -190,7 +191,7 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(40);
         component.handleInput("\r");
         return result;
@@ -221,7 +222,7 @@ describe("askQuestionsWithTabs interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(26);
         component.handleInput("\r");
         component.handleInput("\r");
@@ -272,7 +273,7 @@ describe("askQuestionsWithTabs interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(28);
         component.handleInput("\u001b[B");
         component.handleInput("\u001b[B");
@@ -317,7 +318,7 @@ describe("askQuestionsWithTabs interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(40);
         component.handleInput("\u001b[A");
         component.handleInput("\u001b[D");
@@ -356,7 +357,7 @@ describe("askQuestionsWithTabs interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(40);
         component.handleInput("	");
         component.handleInput("memo");
@@ -400,7 +401,7 @@ describe("askQuestionsWithTabs interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.handleInput("\r");
         component.handleInput("\u001b[C");
         component.handleInput("\u0003");
@@ -425,7 +426,7 @@ describe("askQuestionsWithTabs interactive branches", () => {
     });
   });
 
-  it("covers submit-tab validation warning and cancel via F6", async () => {
+  it("covers submit-tab validation warning and cancel", async () => {
     const ui = {
       custom: async (factory: any) => {
         const tui = { requestRender() {} };
@@ -435,13 +436,13 @@ describe("askQuestionsWithTabs interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.handleInput("\u001b[C");
         component.handleInput("\u001b[C");
         const submitWarning = component.render(32).join("\n");
         expect(submitWarning).toContain("Complete required answers");
         component.handleInput("\r");
-        component.handleInput("\u001b[17~");
+        component.handleInput("\u0003");
         return result;
       },
     } as unknown as ExtensionUIContext;
@@ -471,7 +472,7 @@ describe("askQuestionsWithTabs interactive branches", () => {
     });
   });
 
-  it("clears note text with F7 in tab note editor and cancels", async () => {
+  it("submits the option without a note after clearing it in the tab note editor", async () => {
     const ui = {
       custom: async (factory: any) => {
         const tui = { requestRender() {} };
@@ -481,13 +482,14 @@ describe("askQuestionsWithTabs interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(40);
         component.handleInput("\t");
         for (const ch of "draft") component.handleInput(ch);
-        component.handleInput("\u001b[18~");
+        component.handleInput("\u001b[Z");
         component.handleInput("\t");
-        component.handleInput("\u001b[17~");
+        component.handleInput("\r");
+        component.handleInput("\r");
         return result;
       },
     } as unknown as ExtensionUIContext;
@@ -504,12 +506,12 @@ describe("askQuestionsWithTabs interactive branches", () => {
     ]);
 
     expect(result).toEqual({
-      cancelled: true,
-      selections: [{ selectedOptions: [] }],
+      cancelled: false,
+      selections: [{ selectedOptions: ["A"] }],
     });
   });
 
-  it("covers cancel via F6 on question tab and invalidate", async () => {
+  it("covers cancel on question tab and invalidate", async () => {
     const ui = {
       custom: async (factory: any) => {
         const tui = { requestRender() {} };
@@ -519,11 +521,11 @@ describe("askQuestionsWithTabs interactive branches", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.render(32);
         component.invalidate();
         component.render(32);
-        component.handleInput("\u001b[17~");
+        component.handleInput("\u0003");
         return result;
       },
     } as unknown as ExtensionUIContext;
