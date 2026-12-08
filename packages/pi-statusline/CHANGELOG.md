@@ -7,27 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-08
+
+Cross-checked against the Pi 1.8.0 host APIs.
+
 ### Changed
 
-- The elapsed timer reads `1m 59.6s`, `1h 30m 0.0s`, `30d 0h 0m 0.0s` instead of counting minutes without bound (`60m 0s`, `1440m 0s`), and no longer prints `1m 60s` at the minute boundary.
-- The elapsed timer updates every 250 ms instead of 800 ms, and its interval is unref'd so it cannot hold the process open.
-- The elapsed timer now repaints on its own. It used to update a variable without asking the TUI for a frame, so it froze during long tool runs and while waiting for the first token.
-- Live CPS is measured against the start of the current phase instead of the start of the whole message, so a long thinking block no longer suppresses the text output rate.
-- Colors go through `theme.style()`, so terminals without truecolor get a mapped 256-color shade instead of raw RGB escapes.
-- Context usage and cost refresh on `message_end` and `session_compact` as well as turn boundaries, so compaction no longer leaves the stale pre-compaction percentage on screen.
-- The hash-colored directory and branch segments use the same path math as the built-in footer on Windows (`USERPROFILE`, backslash separators).
+- The elapsed timer shows hours and days instead of counting minutes without bound (`60m 0s`, `1440m 0s`), and no longer prints `1m 60s` at the minute boundary.
+- The elapsed timer updates every 250 ms instead of 800 ms, and keeps moving during long tool runs and while waiting for the first token.
+- Streaming characters-per-second reflects the current phase, so a long thinking block no longer drags the text output rate down.
+- Context usage and cost refresh after every message and after compaction, not only at turn boundaries.
+- Colors adapt to terminals without truecolor support instead of emitting raw RGB escapes.
+- Paths and branch names display correctly on Windows.
 
 ### Fixed
 
-- The `Nc:Ni:1o` ratio showed `0i` on every cached session: `usage.input` is already the uncached portion, and the code subtracted cache reads and writes from it a second time.
-- Cumulative cost and token totals now include cache-warm `usage` entries, tool-result usage, and compaction/branch-summary usage.
-- A directory sharing the home prefix (`/Users/norman2` under `/Users/norman`) is no longer displayed as `~2`.
-- Status texts other extensions publish with `ctx.ui.setStatus()` stay visible. They were dropped because this extension replaces the only footer that rendered them.
-- The right-hand side of the footer is truncated instead of cut off when the terminal is narrow.
-
-### Removed
-
-- Local copies of event interfaces the host now exports, and the dead widget/footer dispose bookkeeping (`setWidget`/`setFooter` return `void`).
+- The `Nc:Ni:1o` token ratio no longer shows `0i` on cached sessions.
+- Cost and token totals include cache-warming calls, tool results and compaction summaries, which were previously omitted.
+- A directory that merely shares the home directory's prefix (such as `/Users/norman2` beside `/Users/norman`) no longer displays as `~2`.
+- Status text published by other extensions stays visible; installing this extension no longer hides it.
+- The right side of the footer truncates rather than disappearing on a narrow terminal.
 
 ## [0.3.3] - 2026-10-01
 
@@ -54,6 +53,7 @@ Republished against the Pi 0.99.1 host packages. Nothing in the extension change
 - Initial release: replaces the default Pi TUI footer and adds an above-editor widget showing the working directory (hash-colored per path segment), git branch, active model and thinking level, context fill, token usage, live streaming CPS with per-phase breakdown, session cost, and cache/non-cache/output token ratio.
 
 [Unreleased]: https://github.com/normful/pi-bakery/commits/main/packages/pi-statusline
+[0.3.4]: https://www.npmjs.com/package/@normful/pi-statusline/v/0.3.4
 [0.3.3]: https://www.npmjs.com/package/@normful/pi-statusline/v/0.3.3
 [0.3.2]: https://www.npmjs.com/package/@normful/pi-statusline/v/0.3.2
 [0.3.1]: https://www.npmjs.com/package/@normful/pi-statusline/v/0.3.1
