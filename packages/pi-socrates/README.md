@@ -16,15 +16,23 @@ pi install npm:@normful/pi-socrates
 
 One question shows a quick picker. Multiple questions show tabs with a Submit tab to review everything before sending.
 
-Pi's suggestion is marked `(Recommended)`. Pick any option, or pick `Other` to type your own answer. Press `Tab` on any option to attach a short note.
+Pi's suggestion is marked `★` and `(Recommended)`. Pick any option, or pick `Other` to type your own answer. Notes attach to any option.
+
+While the picker waits, terminals that implement [program status](https://www.superlogical.com/rex/docs/build/program-status) show Pi as blocked on the question.
 
 ## Keyboard shortcuts
 
-- `Up` / `Down`: move between options
-- `Left` / `Right`: switch question tabs
-- `Enter`: select, toggle, or submit on the Submit tab
-- `Tab`: add or edit a note on the current option
-- `Esc`: cancel
+| Action                     | Default          | Keybinding id                                 |
+| -------------------------- | ---------------- | --------------------------------------------- |
+| Cancel the questions       | `Ctrl+C`         | `socrates.cancel`                             |
+| Clear the note text        | `Shift+Tab`      | `socrates.clearNote`                          |
+| Stop editing the note      | `Esc`            | `socrates.closeNote`                          |
+| Move between options       | `Up` / `Down`    | `tui.select.up` / `tui.select.down`           |
+| Next / previous question   | `Right` / `Left` | `socrates.tab.next` / `socrates.tab.previous` |
+| Note on the current option | `Tab`            | `socrates.note`                               |
+| Select, toggle, or submit  | `Enter`          | `tui.select.confirm`                          |
+
+Rebind any of them in `~/.pi/agent/keybindings.json`.
 
 ## Credits
 
