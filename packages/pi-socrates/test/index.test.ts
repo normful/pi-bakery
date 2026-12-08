@@ -44,28 +44,31 @@ describe("ask extension tool", () => {
     expect(tool.label).toBe("socrates");
   });
 
-  it("returns error when UI is unavailable", async () => {
+  it("returns an error result outside the terminal UI", async () => {
     const tool = createAskTool();
     const result = await tool.execute(
       "call-1",
       { questions: [{ id: "auth", question: "Which auth?", options: [{ label: "JWT" }] }] },
       undefined,
       undefined,
-      { hasUI: false } as any,
+      { mode: "print" } as any,
     );
 
     expect(result.content[0].type).toBe("text");
-    expect(getTextContent(result)).toContain("requires interactive mode");
+    expect(result.isError).toBe(true);
+    expect(getTextContent(result)).toContain("interactive terminal UI");
   });
 
   it("returns error when questions is empty", async () => {
     const tool = createAskTool();
     const result = await tool.execute("call-2", { questions: [] }, undefined, undefined, {
+      mode: "tui",
       hasUI: true,
       ui: uiWithCustomQueue([]),
     } as any);
 
-    expect(getTextContent(result)).toContain("questions must not be empty");
+    expect(result.isError).toBe(true);
+    expect(getTextContent(result)).toContain("at least one question");
   });
 
   it("handles single non-multi question via inline note UI", async () => {
@@ -87,6 +90,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([{ cancelled: false, selectedOption: "Session", note: "split" }]),
       } as any,
@@ -129,6 +133,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([{ cancelled: false, selectedOption: "Cache-first", note: "" }]),
       } as any,
@@ -169,6 +174,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([
           {
@@ -215,6 +221,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([
           {
@@ -269,6 +276,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([
           {
@@ -332,6 +340,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([
           {
@@ -395,6 +404,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([
           {
@@ -450,6 +460,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([
           { cancelled: false, selectedOption: OTHER_OPTION, note: "enterprise\nsso" },
@@ -481,6 +492,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([
           {
@@ -538,6 +550,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([
           {
@@ -555,6 +568,105 @@ describe("ask extension tool", () => {
 
     const text = getTextContent(result);
     expect(text).toBe("User answers:\nauth: Session\ncache: Redis\npriority: Latency");
+  });
+
+  it("reports a blocked status while a single question waits", async () => {
+    const seen: unknown[] = [];
+    const ui = {
+      custom: async (_factory: unknown, options: unknown) => {
+        seen.push(options);
+        return { cancelled: true };
+      },
+    } as unknown as ExtensionUIContext;
+
+    const tool = createAskTool();
+    await tool.execute(
+      "call-blocked",
+      {
+        questions: [
+          {
+            id: "auth",
+            question: "Which auth?",
+            markdownCtx: "",
+            options: [{ label: "JWT" }],
+            multi: false,
+            recommended: 0,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      { mode: "tui", hasUI: true, ui } as any,
+    );
+
+    expect(seen).toEqual([{ blocked: { kind: "question", message: "socrates: Which auth?" } }]);
+  });
+
+  it("reports a question count for the tabbed flow", async () => {
+    const seen: unknown[] = [];
+    const ui = {
+      custom: async (_factory: unknown, options: unknown) => {
+        seen.push(options);
+        return { cancelled: true };
+      },
+    } as unknown as ExtensionUIContext;
+
+    const tool = createAskTool();
+    await tool.execute(
+      "call-blocked-tabs",
+      {
+        questions: [
+          {
+            id: "a",
+            question: "A?",
+            markdownCtx: "",
+            options: [{ label: "x" }],
+            multi: false,
+            recommended: 0,
+          },
+          {
+            id: "b",
+            question: "B?",
+            markdownCtx: "",
+            options: [{ label: "y" }],
+            multi: false,
+            recommended: 0,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      { mode: "tui", hasUI: true, ui } as any,
+    );
+
+    expect(seen).toEqual([
+      { blocked: { kind: "question", message: "socrates: 2 questions to answer" } },
+    ]);
+  });
+
+  it("returns isError when a recommended index is out of range", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-invalid",
+      {
+        questions: [
+          {
+            id: "auth",
+            question: "Which auth?",
+            markdownCtx: "",
+            options: [{ label: "JWT" }],
+            multi: false,
+            recommended: 5,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      { mode: "tui", hasUI: true, ui: uiWithCustomQueue([]) } as any,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(getTextContent(result)).toContain("Fix these parameters");
   });
 
   it("emits herdr blocked true then false around the UI", async () => {
@@ -581,6 +693,7 @@ describe("ask extension tool", () => {
       undefined,
       undefined,
       {
+        mode: "tui",
         hasUI: true,
         ui: uiWithCustomQueue([{ cancelled: true }]),
       } as any,
@@ -617,6 +730,7 @@ describe("ask extension tool", () => {
         undefined,
         undefined,
         {
+          mode: "tui",
           hasUI: true,
           ui: {
             custom: async () => {

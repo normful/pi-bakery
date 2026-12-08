@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   OTHER_OPTION,
-  appendRecommendedTagToOptionLabels,
   buildMultiSelectionResult,
   buildSingleSelectionResult,
+  isRecommendedOption,
+  recommendedDisplayLabel,
 } from "../src/ask-logic.js";
 import {
   INLINE_NOTE_WRAP_PADDING,
@@ -15,22 +16,16 @@ const CURSOR_INVERT_ON = "[7m";
 const CURSOR_INVERT_OFF = "[27m";
 const renderCursorCell = (char = " ") => `${CURSOR_INVERT_ON}${char}${CURSOR_INVERT_OFF}`;
 
-describe("appendRecommendedTagToOptionLabels", () => {
-  it("adds recommended tag only for a valid index", () => {
-    expect(appendRecommendedTagToOptionLabels(["A", "B", "C"], 1)).toEqual([
-      "A",
-      "B (Recommended)",
-      "C",
-    ]);
-    expect(appendRecommendedTagToOptionLabels(["A", "B", "C"], -1)).toEqual(["A", "B", "C"]);
-    expect(appendRecommendedTagToOptionLabels(["A", "B", "C"], 9)).toEqual(["A", "B", "C"]);
+describe("recommended option display", () => {
+  it("marks only the recommended index", () => {
+    expect(isRecommendedOption(1, 1)).toBe(true);
+    expect(isRecommendedOption(0, 1)).toBe(false);
+    expect(isRecommendedOption(0, undefined)).toBe(false);
   });
 
-  it("does not duplicate existing recommended tag", () => {
-    expect(appendRecommendedTagToOptionLabels(["Fast", "Safe (Recommended)"], 1)).toEqual([
-      "Fast",
-      "Safe (Recommended)",
-    ]);
+  it("appends the suffix to the display label only", () => {
+    expect(recommendedDisplayLabel("Fast", true)).toBe("Fast (Recommended)");
+    expect(recommendedDisplayLabel("Fast", false)).toBe("Fast");
   });
 });
 
@@ -41,9 +36,9 @@ describe("buildSingleSelectionResult", () => {
     });
   });
 
-  it("removes recommended tag from selected option", () => {
-    expect(buildSingleSelectionResult("Session auth (Recommended)", "")).toEqual({
-      selectedOptions: ["Session auth"],
+  it("keeps a label that ends with the recommended suffix unchanged", () => {
+    expect(buildSingleSelectionResult("Keep as is (Recommended)", "")).toEqual({
+      selectedOptions: ["Keep as is (Recommended)"],
     });
   });
 
@@ -64,7 +59,7 @@ describe("buildSingleSelectionResult", () => {
 describe("buildMultiSelectionResult", () => {
   it("builds selected options with per-option notes", () => {
     const result = buildMultiSelectionResult(
-      ["JWT", "Session (Recommended)", OTHER_OPTION],
+      ["JWT", "Session", OTHER_OPTION],
       [0, 1],
       ["", "stateful", ""],
       2,

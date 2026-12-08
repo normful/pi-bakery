@@ -1,11 +1,10 @@
 import {
   Editor,
-  Key,
   Markdown,
-  matchesKey,
   truncateToWidth,
   visibleWidth,
   type EditorTheme,
+  type KeybindingsManager,
   type MarkdownTheme,
   type TUI,
 } from "@earendil-works/pi-tui";
@@ -15,6 +14,7 @@ import {
   buildWrappedOptionLabelWithInlineNote,
 } from "./ask-inline-note.js";
 import { getLinearCursorIndexFromEditor } from "./ask-inline-editor-cursor.js";
+import { recommendedDisplayLabel } from "./ask-logic.js";
 
 // ── Render cache ──────────────────────────────────────────────────────────
 
@@ -125,6 +125,7 @@ export interface RenderOptionRowArgs {
   rawNote: string;
   isCursorOption: boolean;
   isSelected: boolean;
+  isRecommended: boolean;
   isEditingThisOption: boolean;
   width: number;
   markdownTheme: MarkdownTheme;
@@ -144,6 +145,7 @@ export function appendOptionRow(renderedLines: string[], args: RenderOptionRowAr
     rawNote,
     isCursorOption,
     isEditingThisOption,
+    isRecommended,
     width,
     markdownTheme,
     theme,
@@ -152,12 +154,20 @@ export function appendOptionRow(renderedLines: string[], args: RenderOptionRowAr
   } = args;
   const cursorPrefixText = isCursorOption ? "→ " : "  ";
   const cursorPrefix = isCursorOption ? theme.fg("accent", cursorPrefixText) : cursorPrefixText;
+  const recommendationPrefixText = isRecommended ? "★ " : "  ";
+  const recommendationPrefix = isRecommended
+    ? theme.fg("success", recommendationPrefixText)
+    : recommendationPrefixText;
   const { marker: markerText, color: optionColor } = styleFor(isCursorOption, args.isSelected);
-  const prefixWidth = visibleWidth(cursorPrefixText) + visibleWidth(markerText);
+  const prefixWidth =
+    visibleWidth(cursorPrefixText) +
+    visibleWidth(recommendationPrefixText) +
+    visibleWidth(markerText);
+  const labeledOption = recommendedDisplayLabel(optionLabel, isRecommended);
   const displayLabel =
-    !isEditingThisOption && optionLabel.length > 0
-      ? new Markdown(optionLabel, 0, 0, markdownTheme).render(Math.max(1, width)).join("\n")
-      : optionLabel;
+    !isEditingThisOption && labeledOption.length > 0
+      ? new Markdown(labeledOption, 0, 0, markdownTheme).render(Math.max(1, width)).join("\n")
+      : labeledOption;
   const wrappedInlineLabelLines = buildWrappedOptionLabelWithInlineNote(
     displayLabel,
     rawNote,
@@ -169,7 +179,7 @@ export function appendOptionRow(renderedLines: string[], args: RenderOptionRowAr
   const continuationPrefix = " ".repeat(prefixWidth);
   renderedLines.push(
     truncateToWidth(
-      `${cursorPrefix}${theme.fg(optionColor, `${markerText}${wrappedInlineLabelLines[0] ?? ""}`)}`,
+      `${cursorPrefix}${recommendationPrefix}${theme.fg(optionColor, `${markerText}${wrappedInlineLabelLines[0] ?? ""}`)}`,
       width,
     ),
   );
@@ -188,14 +198,6 @@ export function linearCursorIndexOf(editor: Pick<Editor, "getLines" | "getCursor
   return getLinearCursorIndexFromEditor(editor);
 }
 
-// ── User alert ──────────────────────────────────────────────────────────
-
-export function alertUser(): void {
-  if (!process.stdout.isTTY) return;
-  process.stdout.write("");
-  process.stdout.write("]777;notify;Pi Ask;Questions awaiting your answer");
-}
-
 // ── Note editor key handling ──────────────────────────────────────────────
 
 interface NoteEditorLike {
@@ -204,23 +206,27 @@ interface NoteEditorLike {
 }
 
 /**
- * Handle key events when the inline note editor is open.
- * Manages Tab/Escape (close editor), F7 (clear text), and normal editing.
+ * Handle key events while the inline note editor is open: the note keys close
+ * or clear it, everything else goes to the editor.
  */
 export function handleNoteEditorInput(
   data: string,
   noteEditor: NoteEditorLike,
+  keybindings: KeybindingsManager,
   callbacks: {
     onCloseEditor: () => void;
     requestRerender: () => void;
   },
 ): void {
-  if (matchesKey(data, Key.tab) || matchesKey(data, Key.escape)) {
+  if (
+    keybindings.matches(data, "socrates.note") ||
+    keybindings.matches(data, "socrates.closeNote")
+  ) {
     callbacks.onCloseEditor();
     callbacks.requestRerender();
     return;
   }
-  if (matchesKey(data, Key.f7)) {
+  if (keybindings.matches(data, "socrates.clearNote")) {
     noteEditor.setText("");
     callbacks.requestRerender();
     return;

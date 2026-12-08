@@ -15,6 +15,7 @@ import {
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import socratesFactory from "../../src/index.js";
+import { testKeybindings } from "../support/keybindings.js";
 
 function createTempDir(): string {
   const d = join(tmpdir(), `pi-socrates-int-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -259,7 +260,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       customCalls += 1;
       let result: T | undefined;
       let settled = false;
-      const component = await factory(fakeTui, theme, {}, (v: T) => {
+      const component = await factory(fakeTui, theme, testKeybindings(), (v: T) => {
         result = v;
         settled = true;
       });

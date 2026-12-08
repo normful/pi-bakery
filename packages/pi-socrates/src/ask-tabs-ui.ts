@@ -1,16 +1,18 @@
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import {
   OTHER_OPTION,
-  appendRecommendedTagToOptionLabels,
   buildMultiSelectionResult,
   buildSingleSelectionResult,
   formatSelection,
+  isRecommendedOption,
   type AskQuestion,
   type AskSelection,
 } from "./ask-logic.js";
+import { keyActionHint, keyPairHint } from "./ask-key-hints.js";
+import { createAskKeybindings } from "./ask-keybindings.js";
+import type { AskUiOptions } from "./ask-ui-options.js";
 import {
-  alertUser,
   appendOptionRow,
   appendQuestionBlock,
   clampOptionIndex,
@@ -28,6 +30,7 @@ interface PreparedQuestion {
   options: string[];
   tabLabel: string;
   multi: boolean;
+  recommendedIndex: number;
   otherOptionIndex: number;
 }
 
@@ -105,19 +108,17 @@ function removeIndexFromSelection(selectedOptionIndexes: number[], optionIndex: 
 export async function askQuestionsWithTabs(
   ui: ExtensionUIContext,
   questions: AskQuestion[],
+  options: AskUiOptions = {},
 ): Promise<{ cancelled: boolean; selections: AskSelection[] }> {
   const preparedQuestions: PreparedQuestion[] = questions.map((question, questionIndex) => {
-    const baseOptionLabels = question.options.map((option) => option.label);
-    const optionLabels = [
-      ...appendRecommendedTagToOptionLabels(baseOptionLabels, question.recommended),
-      OTHER_OPTION,
-    ];
+    const optionLabels = [...question.options.map((option) => option.label), OTHER_OPTION];
     return {
       question: question.question,
       markdownCtx: question.markdownCtx,
       options: optionLabels,
       tabLabel: normalizeTabLabel(question.id, `Q${questionIndex + 1}`),
       multi: question.multi === true,
+      recommendedIndex: question.recommended,
       otherOptionIndex: optionLabels.length - 1,
     };
   });
@@ -127,404 +128,425 @@ export async function askQuestionsWithTabs(
       clampOptionIndex(questions[questionIndex].recommended, preparedQuestion.options.length),
   );
 
-  alertUser();
-  const result = await ui.custom<TabsUIState>((tui, theme, _keybindings, done) => {
-    let activeTabIndex = 0;
-    let isNoteEditorOpen = false;
-    const cache = createRenderCache();
-    const cursorOptionIndexByQuestion = [...initialCursorOptionIndexByQuestion];
-    const selectedOptionIndexesByQuestion = preparedQuestions.map(() => [] as number[]);
-    const noteByQuestionByOption = preparedQuestions.map(
-      (preparedQuestion) => Array(preparedQuestion.options.length).fill("") as string[],
-    );
-
-    const noteEditor = createOptionNoteEditor(tui, theme);
-    const markdownTheme = createMarkdownTheme(theme);
-
-    const submitTabIndex = preparedQuestions.length;
-
-    const rerender = () => requestRerender(tui, cache);
-
-    const getActiveQuestionIndex = (): number | null => {
-      if (activeTabIndex >= preparedQuestions.length) return null;
-      return activeTabIndex;
-    };
-
-    const getQuestionNote = (questionIndex: number, optionIndex: number): string =>
-      noteByQuestionByOption[questionIndex]?.[optionIndex] ?? "";
-
-    const isAllQuestionSelectionsValid = (): boolean =>
-      preparedQuestions.every((preparedQuestion, questionIndex) =>
-        isQuestionSelectionValid(
-          preparedQuestion,
-          selectedOptionIndexesByQuestion[questionIndex],
-          noteByQuestionByOption[questionIndex],
-        ),
+  const result = await ui.custom<TabsUIState>(
+    (tui, theme, keybindings, done) => {
+      const askKeybindings = createAskKeybindings(keybindings);
+      let activeTabIndex = 0;
+      let isNoteEditorOpen = false;
+      let settled = false;
+      const cache = createRenderCache();
+      const cursorOptionIndexByQuestion = [...initialCursorOptionIndexByQuestion];
+      const selectedOptionIndexesByQuestion = preparedQuestions.map(() => [] as number[]);
+      const noteByQuestionByOption = preparedQuestions.map(
+        (preparedQuestion) => Array(preparedQuestion.options.length).fill("") as string[],
       );
 
-    const openNoteEditorForActiveOption = () => {
-      const questionIndex = getActiveQuestionIndex();
-      if (questionIndex == null) return;
+      const noteEditor = createOptionNoteEditor(tui, theme);
+      const markdownTheme = createMarkdownTheme(theme);
 
-      isNoteEditorOpen = true;
-      const optionIndex = cursorOptionIndexByQuestion[questionIndex];
-      noteEditor.setText(getQuestionNote(questionIndex, optionIndex));
-      rerender();
-    };
+      const submitTabIndex = preparedQuestions.length;
 
-    const advanceToNextTabOrSubmit = () => {
-      activeTabIndex = Math.min(submitTabIndex, activeTabIndex + 1);
-    };
+      const finish = (state: TabsUIState) => {
+        if (settled) return;
+        settled = true;
+        options.signal?.removeEventListener("abort", cancelOnAbort);
+        done(state);
+      };
 
-    noteEditor.onChange = (value) => {
-      const questionIndex = getActiveQuestionIndex();
-      if (questionIndex == null) return;
-      const optionIndex = cursorOptionIndexByQuestion[questionIndex];
-      noteByQuestionByOption[questionIndex][optionIndex] = value;
-    };
+      const cancelOnAbort = () =>
+        finish(
+          createTabsUiStateSnapshot(true, selectedOptionIndexesByQuestion, noteByQuestionByOption),
+        );
 
-    noteEditor.onSubmit = (value) => {
-      const questionIndex = getActiveQuestionIndex();
-      if (questionIndex == null) return;
+      if (options.signal?.aborted) {
+        cancelOnAbort();
+      } else {
+        options.signal?.addEventListener("abort", cancelOnAbort);
+      }
 
-      const preparedQuestion = preparedQuestions[questionIndex];
-      const optionIndex = cursorOptionIndexByQuestion[questionIndex];
-      noteByQuestionByOption[questionIndex][optionIndex] = value;
-      const trimmedNote = value.trim();
+      const rerender = () => requestRerender(tui, cache);
 
-      if (preparedQuestion.multi) {
-        if (trimmedNote.length > 0) {
-          selectedOptionIndexesByQuestion[questionIndex] = addIndexToSelection(
+      const getActiveQuestionIndex = (): number | null => {
+        if (activeTabIndex >= preparedQuestions.length) return null;
+        return activeTabIndex;
+      };
+
+      const getQuestionNote = (questionIndex: number, optionIndex: number): string =>
+        noteByQuestionByOption[questionIndex]?.[optionIndex] ?? "";
+
+      const isAllQuestionSelectionsValid = (): boolean =>
+        preparedQuestions.every((preparedQuestion, questionIndex) =>
+          isQuestionSelectionValid(
+            preparedQuestion,
             selectedOptionIndexesByQuestion[questionIndex],
-            optionIndex,
-          );
+            noteByQuestionByOption[questionIndex],
+          ),
+        );
+
+      const openNoteEditorForActiveOption = () => {
+        const questionIndex = getActiveQuestionIndex();
+        if (questionIndex == null) return;
+
+        isNoteEditorOpen = true;
+        const optionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
+        noteEditor.setText(getQuestionNote(questionIndex, optionIndex));
+        rerender();
+      };
+
+      const advanceToNextTabOrSubmit = () => {
+        activeTabIndex = Math.min(submitTabIndex, activeTabIndex + 1);
+      };
+
+      noteEditor.onChange = (value) => {
+        const questionIndex = getActiveQuestionIndex();
+        if (questionIndex == null) return;
+        const optionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
+        noteByQuestionByOption[questionIndex][optionIndex] = value;
+      };
+
+      noteEditor.onSubmit = (value) => {
+        const questionIndex = getActiveQuestionIndex();
+        if (questionIndex == null) return;
+
+        const preparedQuestion = preparedQuestions[questionIndex] as PreparedQuestion;
+        const optionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
+        noteByQuestionByOption[questionIndex][optionIndex] = value;
+        const trimmedNote = value.trim();
+
+        if (preparedQuestion.multi) {
+          if (trimmedNote.length > 0) {
+            selectedOptionIndexesByQuestion[questionIndex] = addIndexToSelection(
+              selectedOptionIndexesByQuestion[questionIndex],
+              optionIndex,
+            );
+          }
+          if (optionIndex === preparedQuestion.otherOptionIndex && trimmedNote.length === 0) {
+            rerender();
+            return;
+          }
+          isNoteEditorOpen = false;
+          rerender();
+          return;
         }
+
+        selectedOptionIndexesByQuestion[questionIndex] = [optionIndex];
         if (optionIndex === preparedQuestion.otherOptionIndex && trimmedNote.length === 0) {
           rerender();
           return;
         }
+
         isNoteEditorOpen = false;
+        advanceToNextTabOrSubmit();
         rerender();
-        return;
-      }
+      };
 
-      selectedOptionIndexesByQuestion[questionIndex] = [optionIndex];
-      if (optionIndex === preparedQuestion.otherOptionIndex && trimmedNote.length === 0) {
-        rerender();
-        return;
-      }
+      const renderTabs = (): string => {
+        const tabParts: string[] = ["← "];
+        for (let questionIndex = 0; questionIndex < preparedQuestions.length; questionIndex++) {
+          const preparedQuestion = preparedQuestions[questionIndex] as PreparedQuestion;
+          const isActiveTab = questionIndex === activeTabIndex;
+          const isQuestionValid = isQuestionSelectionValid(
+            preparedQuestion,
+            selectedOptionIndexesByQuestion[questionIndex],
+            noteByQuestionByOption[questionIndex],
+          );
+          const statusIcon = isQuestionValid ? "■" : "□";
+          const tabLabel = ` ${statusIcon} ${preparedQuestion.tabLabel} `;
+          const styledTabLabel = isActiveTab
+            ? theme.bg("selectedBg", theme.fg("text", tabLabel))
+            : theme.fg(isQuestionValid ? "success" : "syntaxFunction", tabLabel);
+          tabParts.push(`${styledTabLabel} `);
+        }
 
-      isNoteEditorOpen = false;
-      advanceToNextTabOrSubmit();
-      rerender();
-    };
+        const isSubmitTabActive = activeTabIndex === submitTabIndex;
+        const canSubmit = isAllQuestionSelectionsValid();
+        const submitLabel = " ✓ Submit ";
+        const styledSubmitLabel = isSubmitTabActive
+          ? theme.bg("selectedBg", theme.fg("text", submitLabel))
+          : theme.fg(canSubmit ? "success" : "customMessageLabel", submitLabel);
+        tabParts.push(`${styledSubmitLabel} →`);
+        return tabParts.join("");
+      };
 
-    const renderTabs = (): string => {
-      const tabParts: string[] = ["← "];
-      for (let questionIndex = 0; questionIndex < preparedQuestions.length; questionIndex++) {
-        const preparedQuestion = preparedQuestions[questionIndex];
-        const isActiveTab = questionIndex === activeTabIndex;
-        const isQuestionValid = isQuestionSelectionValid(
-          preparedQuestion,
-          selectedOptionIndexesByQuestion[questionIndex],
-          noteByQuestionByOption[questionIndex],
-        );
-        const statusIcon = isQuestionValid ? "■" : "□";
-        const tabLabel = ` ${statusIcon} ${preparedQuestion.tabLabel} `;
-        const styledTabLabel = isActiveTab
-          ? theme.bg("selectedBg", theme.fg("text", tabLabel))
-          : theme.fg(isQuestionValid ? "success" : "syntaxFunction", tabLabel);
-        tabParts.push(`${styledTabLabel} `);
-      }
+      const renderSubmitTab = (width: number, renderedLines: string[]): void => {
+        const addLine = (line: string) => renderedLines.push(truncateToWidth(line, width));
 
-      const isSubmitTabActive = activeTabIndex === submitTabIndex;
-      const canSubmit = isAllQuestionSelectionsValid();
-      const submitLabel = " ✓ Submit ";
-      const styledSubmitLabel = isSubmitTabActive
-        ? theme.bg("selectedBg", theme.fg("text", submitLabel))
-        : theme.fg(canSubmit ? "success" : "customMessageLabel", submitLabel);
-      tabParts.push(`${styledSubmitLabel} →`);
-      return tabParts.join("");
-    };
+        addLine(theme.fg("accent", theme.bold(" Review answers")));
+        renderedLines.push("");
 
-    const renderSubmitTab = (width: number, renderedLines: string[]): void => {
-      const addLine = (line: string) => renderedLines.push(truncateToWidth(line, width));
+        for (let questionIndex = 0; questionIndex < preparedQuestions.length; questionIndex++) {
+          const preparedQuestion = preparedQuestions[questionIndex] as PreparedQuestion;
+          const selection = buildSelectionForQuestion(
+            preparedQuestion,
+            selectedOptionIndexesByQuestion[questionIndex],
+            noteByQuestionByOption[questionIndex],
+          );
+          const value = formatSelectionForSubmitReview(selection, preparedQuestion.multi);
+          const isValid = isQuestionSelectionValid(
+            preparedQuestion,
+            selectedOptionIndexesByQuestion[questionIndex],
+            noteByQuestionByOption[questionIndex],
+          );
+          const statusIcon = isValid ? theme.fg("success", "●") : theme.fg("error", "○");
+          addLine(
+            ` ${statusIcon} ${theme.fg("syntaxFunction", `${preparedQuestion.tabLabel}:`)} ${theme.fg("text", value)}`,
+          );
+        }
 
-      addLine(theme.fg("accent", theme.bold(" Review answers")));
-      renderedLines.push("");
-
-      for (let questionIndex = 0; questionIndex < preparedQuestions.length; questionIndex++) {
-        const preparedQuestion = preparedQuestions[questionIndex];
-        const selection = buildSelectionForQuestion(
-          preparedQuestion,
-          selectedOptionIndexesByQuestion[questionIndex],
-          noteByQuestionByOption[questionIndex],
-        );
-        const value = formatSelectionForSubmitReview(selection, preparedQuestion.multi);
-        const isValid = isQuestionSelectionValid(
-          preparedQuestion,
-          selectedOptionIndexesByQuestion[questionIndex],
-          noteByQuestionByOption[questionIndex],
-        );
-        const statusIcon = isValid ? theme.fg("success", "●") : theme.fg("error", "○");
-        addLine(
-          ` ${statusIcon} ${theme.fg("syntaxFunction", `${preparedQuestion.tabLabel}:`)} ${theme.fg("text", value)}`,
-        );
-      }
-
-      renderedLines.push("");
-      if (isAllQuestionSelectionsValid()) {
-        addLine(theme.fg("success", " Press Enter to submit"));
-      } else {
-        const missingQuestions = preparedQuestions
-          .filter(
-            (preparedQuestion, questionIndex) =>
-              !isQuestionSelectionValid(
-                preparedQuestion,
-                selectedOptionIndexesByQuestion[questionIndex],
-                noteByQuestionByOption[questionIndex],
-              ),
-          )
-          .map((preparedQuestion) => preparedQuestion.tabLabel)
-          .join(", ");
-        addLine(theme.fg("error", ` Complete required answers: ${missingQuestions}`));
-      }
-      addLine(theme.fg("customMessageLabel", " ←/→ switch tabs • F6 exit entirely"));
-    };
-
-    const renderQuestionTab = (
-      width: number,
-      renderedLines: string[],
-      questionIndex: number,
-    ): void => {
-      const preparedQuestion = preparedQuestions[questionIndex] as PreparedQuestion;
-      const cursorOptionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
-      const selectedOptionIndexes = selectedOptionIndexesByQuestion[questionIndex] as number[];
-      const addLine = (line: string) => renderedLines.push(truncateToWidth(line, width));
-      appendQuestionBlock(
-        renderedLines,
-        preparedQuestion.question,
-        preparedQuestion.markdownCtx,
-        width,
-        markdownTheme,
-        (text) => theme.fg("syntaxString", text),
-      );
-
-      const activeEditingCursorIndex = isNoteEditorOpen
-        ? linearCursorIndexOf(noteEditor)
-        : undefined;
-      for (let optionIndex = 0; optionIndex < preparedQuestion.options.length; optionIndex++) {
-        const isCursorOption = optionIndex === cursorOptionIndex;
-        const isOptionSelected = selectedOptionIndexes.includes(optionIndex);
-        appendOptionRow(renderedLines, {
-          optionLabel: preparedQuestion.options[optionIndex] as string,
-          rawNote: getQuestionNote(questionIndex, optionIndex),
-          isCursorOption,
-          isSelected: isOptionSelected,
-          isEditingThisOption: isNoteEditorOpen && isCursorOption,
-          width,
-          markdownTheme,
-          theme,
-          editingCursorIndex: activeEditingCursorIndex,
-          styleFor: (isCursor, isSelected) => ({
-            marker: preparedQuestion.multi
-              ? `${isSelected ? "[x]" : "[ ]"} `
-              : `${isSelected ? "●" : "○"} `,
-            color: isCursor ? "accent" : isSelected ? "success" : "text",
-          }),
-        });
-      }
-
-      renderedLines.push("");
-      if (isNoteEditorOpen) {
-        addLine(
-          theme.fg(
-            "customMessageLabel",
-            " Typing note inline • Enter save note • Tab/Esc stop editing • F7 clear text",
-          ),
-        );
-      } else {
-        if (preparedQuestion.multi) {
+        renderedLines.push("");
+        if (isAllQuestionSelectionsValid()) {
           addLine(
             theme.fg(
-              "customMessageLabel",
-              " ↑↓ move • Enter toggle/select • Tab add note • ←/→ switch tabs • F6 exit entirely",
+              "success",
+              ` ${keyActionHint(askKeybindings, "tui.select.confirm", "submit")}`,
             ),
           );
         } else {
+          const missingQuestions = preparedQuestions
+            .filter(
+              (preparedQuestion, questionIndex) =>
+                !isQuestionSelectionValid(
+                  preparedQuestion,
+                  selectedOptionIndexesByQuestion[questionIndex],
+                  noteByQuestionByOption[questionIndex],
+                ),
+            )
+            .map((preparedQuestion) => preparedQuestion.tabLabel)
+            .join(", ");
+          addLine(theme.fg("error", ` Complete required answers: ${missingQuestions}`));
+        }
+        addLine(
+          theme.fg(
+            "customMessageLabel",
+            ` ←/→ switch tabs • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
+          ),
+        );
+      };
+
+      const renderQuestionTab = (
+        width: number,
+        renderedLines: string[],
+        questionIndex: number,
+      ): void => {
+        const preparedQuestion = preparedQuestions[questionIndex] as PreparedQuestion;
+        const cursorOptionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
+        const selectedOptionIndexes = selectedOptionIndexesByQuestion[questionIndex] as number[];
+        const addLine = (line: string) => renderedLines.push(truncateToWidth(line, width));
+        appendQuestionBlock(
+          renderedLines,
+          preparedQuestion.question,
+          preparedQuestion.markdownCtx,
+          width,
+          markdownTheme,
+          (text) => theme.fg("syntaxString", text),
+        );
+
+        const activeEditingCursorIndex = isNoteEditorOpen
+          ? linearCursorIndexOf(noteEditor)
+          : undefined;
+        for (let optionIndex = 0; optionIndex < preparedQuestion.options.length; optionIndex++) {
+          const isCursorOption = optionIndex === cursorOptionIndex;
+          const isOptionSelected = selectedOptionIndexes.includes(optionIndex);
+          appendOptionRow(renderedLines, {
+            optionLabel: preparedQuestion.options[optionIndex] as string,
+            rawNote: getQuestionNote(questionIndex, optionIndex),
+            isCursorOption,
+            isSelected: isOptionSelected,
+            isRecommended: isRecommendedOption(optionIndex, preparedQuestion.recommendedIndex),
+            isEditingThisOption: isNoteEditorOpen && isCursorOption,
+            width,
+            markdownTheme,
+            theme,
+            editingCursorIndex: activeEditingCursorIndex,
+            styleFor: (isCursor, isSelected) => ({
+              marker: preparedQuestion.multi
+                ? `${isSelected ? "[x]" : "[ ]"} `
+                : `${isSelected ? "●" : "○"} `,
+              color: isCursor ? "accent" : isSelected ? "success" : "text",
+            }),
+          });
+        }
+
+        renderedLines.push("");
+        if (isNoteEditorOpen) {
           addLine(
             theme.fg(
               "customMessageLabel",
-              " ↑↓ move • Enter select • Tab add note • ←/→ switch tabs • F6 exit entirely",
-            ),
-          );
-        }
-      }
-    };
-
-    const render = (width: number): string[] => {
-      if (cache.cachedRenderedLines && cache.cachedRenderedWidth === width)
-        return cache.cachedRenderedLines;
-
-      const renderedLines: string[] = [];
-      const addLine = (line: string) => renderedLines.push(truncateToWidth(line, width));
-
-      addLine(theme.fg("accent", "─".repeat(width)));
-      addLine(` ${renderTabs()}`);
-      renderedLines.push("");
-
-      if (activeTabIndex === submitTabIndex) {
-        renderSubmitTab(width, renderedLines);
-      } else {
-        renderQuestionTab(width, renderedLines, activeTabIndex);
-      }
-
-      addLine(theme.fg("accent", "─".repeat(width)));
-      cache.cachedRenderedLines = renderedLines;
-      cache.cachedRenderedWidth = width;
-      return renderedLines;
-    };
-
-    const handleInput = (data: string) => {
-      if (matchesKey(data, Key.ctrl("c"))) {
-        done(
-          createTabsUiStateSnapshot(true, selectedOptionIndexesByQuestion, noteByQuestionByOption),
-        );
-        return;
-      }
-
-      if (isNoteEditorOpen) {
-        handleNoteEditorInput(data, noteEditor, {
-          onCloseEditor: () => {
-            isNoteEditorOpen = false;
-          },
-          requestRerender: rerender,
-        });
-        return;
-      }
-
-      if (matchesKey(data, Key.left)) {
-        activeTabIndex =
-          (activeTabIndex - 1 + preparedQuestions.length + 1) % (preparedQuestions.length + 1);
-        rerender();
-        return;
-      }
-
-      if (matchesKey(data, Key.right)) {
-        activeTabIndex = (activeTabIndex + 1) % (preparedQuestions.length + 1);
-        rerender();
-        return;
-      }
-
-      if (activeTabIndex === submitTabIndex) {
-        if (matchesKey(data, Key.enter) && isAllQuestionSelectionsValid()) {
-          done(
-            createTabsUiStateSnapshot(
-              false,
-              selectedOptionIndexesByQuestion,
-              noteByQuestionByOption,
+              ` Typing note inline • ${keyActionHint(askKeybindings, "tui.select.confirm", "save note")} • ${keyActionHint(askKeybindings, "socrates.note", "stop editing")} • ${keyActionHint(askKeybindings, "socrates.clearNote", "clear text")}`,
             ),
           );
           return;
         }
-        if (matchesKey(data, Key.f6)) {
-          done(
+
+        const selectAction = preparedQuestion.multi ? "toggle/select" : "select";
+        addLine(
+          theme.fg(
+            "customMessageLabel",
+            ` ${keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move")} • ${keyActionHint(askKeybindings, "tui.select.confirm", selectAction)} • ${keyActionHint(askKeybindings, "socrates.note", "add note")} • ${keyPairHint(askKeybindings, "socrates.tab.previous", "socrates.tab.next", "switch tabs")} • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
+          ),
+        );
+      };
+
+      const render = (width: number): string[] => {
+        if (cache.cachedRenderedLines && cache.cachedRenderedWidth === width)
+          return cache.cachedRenderedLines;
+
+        const renderedLines: string[] = [];
+        const addLine = (line: string) => renderedLines.push(truncateToWidth(line, width));
+
+        addLine(theme.fg("accent", "─".repeat(width)));
+        addLine(` ${renderTabs()}`);
+        renderedLines.push("");
+
+        if (activeTabIndex === submitTabIndex) {
+          renderSubmitTab(width, renderedLines);
+        } else {
+          renderQuestionTab(width, renderedLines, activeTabIndex);
+        }
+
+        addLine(theme.fg("accent", "─".repeat(width)));
+        cache.cachedRenderedLines = renderedLines;
+        cache.cachedRenderedWidth = width;
+        return renderedLines;
+      };
+
+      const handleInput = (data: string) => {
+        if (askKeybindings.matches(data, "socrates.cancel")) {
+          finish(
             createTabsUiStateSnapshot(
               true,
               selectedOptionIndexesByQuestion,
               noteByQuestionByOption,
             ),
           );
+          return;
         }
-        return;
-      }
 
-      const questionIndex = activeTabIndex;
-      const preparedQuestion = preparedQuestions[questionIndex];
+        if (isNoteEditorOpen) {
+          handleNoteEditorInput(data, noteEditor, askKeybindings, {
+            onCloseEditor: () => {
+              isNoteEditorOpen = false;
+            },
+            requestRerender: rerender,
+          });
+          return;
+        }
 
-      if (matchesKey(data, Key.up)) {
-        cursorOptionIndexByQuestion[questionIndex] = Math.max(
-          0,
-          cursorOptionIndexByQuestion[questionIndex] - 1,
-        );
-        rerender();
-        return;
-      }
+        if (askKeybindings.matches(data, "socrates.tab.previous")) {
+          activeTabIndex =
+            (activeTabIndex - 1 + preparedQuestions.length + 1) % (preparedQuestions.length + 1);
+          rerender();
+          return;
+        }
 
-      if (matchesKey(data, Key.down)) {
-        cursorOptionIndexByQuestion[questionIndex] = Math.min(
-          preparedQuestion.options.length - 1,
-          cursorOptionIndexByQuestion[questionIndex] + 1,
-        );
-        rerender();
-        return;
-      }
+        if (askKeybindings.matches(data, "socrates.tab.next")) {
+          activeTabIndex = (activeTabIndex + 1) % (preparedQuestions.length + 1);
+          rerender();
+          return;
+        }
 
-      if (matchesKey(data, Key.tab)) {
-        openNoteEditorForActiveOption();
-        return;
-      }
-
-      if (matchesKey(data, Key.enter)) {
-        const cursorOptionIndex = cursorOptionIndexByQuestion[questionIndex];
-
-        if (preparedQuestion.multi) {
-          const currentlySelected = selectedOptionIndexesByQuestion[questionIndex];
-          if (currentlySelected.includes(cursorOptionIndex)) {
-            selectedOptionIndexesByQuestion[questionIndex] = removeIndexFromSelection(
-              currentlySelected,
-              cursorOptionIndex,
-            );
-          } else {
-            selectedOptionIndexesByQuestion[questionIndex] = addIndexToSelection(
-              currentlySelected,
-              cursorOptionIndex,
+        if (activeTabIndex === submitTabIndex) {
+          if (
+            askKeybindings.matches(data, "tui.select.confirm") &&
+            isAllQuestionSelectionsValid()
+          ) {
+            finish(
+              createTabsUiStateSnapshot(
+                false,
+                selectedOptionIndexesByQuestion,
+                noteByQuestionByOption,
+              ),
             );
           }
+          return;
+        }
 
+        const questionIndex = activeTabIndex;
+        const preparedQuestion = preparedQuestions[questionIndex] as PreparedQuestion;
+
+        if (askKeybindings.matches(data, "tui.select.up")) {
+          cursorOptionIndexByQuestion[questionIndex] = Math.max(
+            0,
+            (cursorOptionIndexByQuestion[questionIndex] as number) - 1,
+          );
+          rerender();
+          return;
+        }
+
+        if (askKeybindings.matches(data, "tui.select.down")) {
+          cursorOptionIndexByQuestion[questionIndex] = Math.min(
+            preparedQuestion.options.length - 1,
+            (cursorOptionIndexByQuestion[questionIndex] as number) + 1,
+          );
+          rerender();
+          return;
+        }
+
+        if (askKeybindings.matches(data, "socrates.note")) {
+          openNoteEditorForActiveOption();
+          return;
+        }
+
+        if (askKeybindings.matches(data, "tui.select.confirm")) {
+          const cursorOptionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
+
+          if (preparedQuestion.multi) {
+            const currentlySelected = selectedOptionIndexesByQuestion[questionIndex];
+            if (currentlySelected.includes(cursorOptionIndex)) {
+              selectedOptionIndexesByQuestion[questionIndex] = removeIndexFromSelection(
+                currentlySelected,
+                cursorOptionIndex,
+              );
+            } else {
+              selectedOptionIndexesByQuestion[questionIndex] = addIndexToSelection(
+                currentlySelected,
+                cursorOptionIndex,
+              );
+            }
+
+            if (
+              cursorOptionIndex === preparedQuestion.otherOptionIndex &&
+              (selectedOptionIndexesByQuestion[questionIndex] as number[]).includes(
+                cursorOptionIndex,
+              ) &&
+              getQuestionNote(questionIndex, cursorOptionIndex).trim().length === 0
+            ) {
+              openNoteEditorForActiveOption();
+              return;
+            }
+
+            rerender();
+            return;
+          }
+
+          selectedOptionIndexesByQuestion[questionIndex] = [cursorOptionIndex];
           if (
             cursorOptionIndex === preparedQuestion.otherOptionIndex &&
-            selectedOptionIndexesByQuestion[questionIndex].includes(cursorOptionIndex) &&
             getQuestionNote(questionIndex, cursorOptionIndex).trim().length === 0
           ) {
             openNoteEditorForActiveOption();
             return;
           }
 
+          advanceToNextTabOrSubmit();
           rerender();
-          return;
         }
+      };
 
-        selectedOptionIndexesByQuestion[questionIndex] = [cursorOptionIndex];
-        if (
-          cursorOptionIndex === preparedQuestion.otherOptionIndex &&
-          getQuestionNote(questionIndex, cursorOptionIndex).trim().length === 0
-        ) {
-          openNoteEditorForActiveOption();
-          return;
-        }
-
-        advanceToNextTabOrSubmit();
-        rerender();
-        return;
-      }
-
-      if (matchesKey(data, Key.f6)) {
-        done(
-          createTabsUiStateSnapshot(true, selectedOptionIndexesByQuestion, noteByQuestionByOption),
-        );
-      }
-    };
-
-    return {
-      render,
-      invalidate: () => {
-        cache.cachedRenderedLines = undefined;
-        cache.cachedRenderedWidth = undefined;
-      },
-      handleInput,
-    };
-  });
+      return {
+        render,
+        invalidate: () => {
+          cache.cachedRenderedLines = undefined;
+          cache.cachedRenderedWidth = undefined;
+        },
+        dispose: () => {
+          options.signal?.removeEventListener("abort", cancelOnAbort);
+        },
+        handleInput,
+      };
+    },
+    { blocked: options.blocked },
+  );
 
   if (result.cancelled) {
     return {

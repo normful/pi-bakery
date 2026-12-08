@@ -4,6 +4,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import type { AskQuestion } from "../src/ask-logic.js";
 import { askSingleQuestionWithInlineNote } from "../src/ask-inline-ui.js";
 import { askQuestionsWithTabs } from "../src/ask-tabs-ui.js";
+import { testKeybindings } from "./support/keybindings.js";
 
 function createFakeTheme() {
   return {
@@ -37,7 +38,7 @@ describe("ask UI render cache width safety", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         wideLines = component.render(93);
         narrowLines = component.render(79);
 
@@ -73,7 +74,7 @@ describe("ask UI render cache width safety", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         wideLines = component.render(93);
         narrowLines = component.render(79);
 

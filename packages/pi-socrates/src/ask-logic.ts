@@ -1,5 +1,5 @@
 export const OTHER_OPTION = "Other (type your own)";
-const RECOMMENDED_OPTION_TAG = " (Recommended)";
+export const RECOMMENDED_LABEL_SUFFIX = " (Recommended)";
 
 export interface AskOption {
   label: string;
@@ -15,6 +15,15 @@ export interface AskQuestion {
 }
 
 export interface AskSelection {
+  selectedOptions: string[];
+  customInput?: string;
+}
+
+export interface QuestionResult {
+  id: string;
+  question: string;
+  options: string[];
+  multi: boolean;
   selectedOptions: string[];
   customInput?: string;
 }
@@ -59,40 +68,29 @@ export function formatSelection(
   return result.selectedOptions[0] as string;
 }
 
-export function appendRecommendedTagToOptionLabels(
-  optionLabels: string[],
-  recommendedOptionIndex?: number,
-): string[] {
-  if (
-    recommendedOptionIndex == null ||
-    recommendedOptionIndex < 0 ||
-    recommendedOptionIndex >= optionLabels.length
-  ) {
-    return optionLabels;
-  }
-
-  return optionLabels.map((optionLabel, optionIndex) => {
-    if (optionIndex !== recommendedOptionIndex) return optionLabel;
-    if (optionLabel.endsWith(RECOMMENDED_OPTION_TAG)) return optionLabel;
-    return `${optionLabel}${RECOMMENDED_OPTION_TAG}`;
-  });
+/** Whether the option at `optionIndex` is the model's recommendation. */
+export function isRecommendedOption(
+  optionIndex: number,
+  recommendedIndex: number | undefined,
+): boolean {
+  return recommendedIndex != null && optionIndex === recommendedIndex;
 }
 
-function removeRecommendedTagFromOptionLabel(optionLabel: string): string {
-  if (!optionLabel.endsWith(RECOMMENDED_OPTION_TAG)) {
-    return optionLabel;
-  }
-  return optionLabel.slice(0, -RECOMMENDED_OPTION_TAG.length);
+/**
+ * The option label as shown in the picker. The suffix never reaches an answer:
+ * answers are built from the raw labels the model sent.
+ */
+export function recommendedDisplayLabel(optionLabel: string, isRecommended: boolean): string {
+  return isRecommended ? `${optionLabel}${RECOMMENDED_LABEL_SUFFIX}` : optionLabel;
 }
 
 export function buildSingleSelectionResult(
   selectedOptionLabel: string,
   note?: string,
 ): AskSelection {
-  const normalizedSelectedOption = removeRecommendedTagFromOptionLabel(selectedOptionLabel);
   const normalizedNote = note?.trim();
 
-  if (normalizedSelectedOption === OTHER_OPTION) {
+  if (selectedOptionLabel === OTHER_OPTION) {
     if (normalizedNote) {
       return { selectedOptions: [], customInput: normalizedNote };
     }
@@ -101,11 +99,11 @@ export function buildSingleSelectionResult(
 
   if (normalizedNote) {
     return {
-      selectedOptions: [`${normalizedSelectedOption} - ${normalizedNote}`],
+      selectedOptions: [`${selectedOptionLabel} - ${normalizedNote}`],
     };
   }
 
-  return { selectedOptions: [normalizedSelectedOption] };
+  return { selectedOptions: [selectedOptionLabel] };
 }
 
 export function buildMultiSelectionResult(
@@ -121,7 +119,7 @@ export function buildMultiSelectionResult(
   for (let optionIndex = 0; optionIndex < optionLabels.length; optionIndex++) {
     if (!selectedOptionSet.has(optionIndex)) continue;
 
-    const optionLabel = removeRecommendedTagFromOptionLabel(optionLabels[optionIndex]);
+    const optionLabel = optionLabels[optionIndex];
     const optionNote = optionNotes[optionIndex]?.trim();
 
     if (optionIndex === otherOptionIndex) {

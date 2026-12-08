@@ -3,6 +3,7 @@ import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { OTHER_OPTION, type AskQuestion } from "../src/ask-logic.js";
 import { askSingleQuestionWithInlineNote } from "../src/ask-inline-ui.js";
 import { askQuestionsWithTabs, formatSelectionForSubmitReview } from "../src/ask-tabs-ui.js";
+import { testKeybindings } from "./support/keybindings.js";
 
 const CURSOR_INVERT_ON = "\u001b[7m";
 const CURSOR_INVERT_OFF = "\u001b[27m";
@@ -29,7 +30,7 @@ describe("askSingleQuestionWithInlineNote", () => {
   it("combines selected option with note", async () => {
     const ui = uiWithCustomResult({
       cancelled: false,
-      selectedOption: "Session auth (Recommended)",
+      selectedOption: "Session auth",
       note: "split-session",
     });
 
@@ -92,7 +93,7 @@ describe("askSingleQuestionWithInlineNote", () => {
           result = value;
         };
 
-        const component = await factory(tui, theme, {}, done);
+        const component = await factory(tui, theme, testKeybindings(), done);
         component.handleInput("\t");
         for (const key of "split") {
           component.handleInput(key);
