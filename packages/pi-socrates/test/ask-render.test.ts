@@ -72,9 +72,11 @@ describe("socrates transcript rendering", () => {
     expect(answered).toContain("✓ auth Session");
     expect(answered).toContain("○ cache (cancelled)");
 
+    // The host passes only `content` and `details` to renderResult and reports the
+    // failure through the render context, so no `isError` is set on the result here.
     const failed = render(
       renderAskResult(
-        result({ content: [{ type: "text", text: "boom" }], isError: true }),
+        { content: [{ type: "text", text: "boom" }], details: { results: [] } },
         { isPartial: false, expanded: false },
         theme,
         { ...baseContext, isError: true },

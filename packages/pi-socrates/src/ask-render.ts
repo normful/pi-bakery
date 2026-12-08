@@ -61,7 +61,9 @@ export function renderAskResult(
     return shell(theme.fg("warning", "waiting for answers…"), theme, context);
   }
 
-  if (result.isError) {
+  // The host hands `renderResult` only `content` and `details`, so the error flag
+  // has to come from the render context; `result.isError` is undefined here.
+  if (context.isError) {
     const textPart = result.content.find((part) => part.type === "text");
     const message = textPart?.type === "text" ? textPart.text : "socrates failed";
     return shell(theme.fg("error", message), theme, context);

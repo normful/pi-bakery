@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A failed call showed an empty error row instead of the failure message.
 - The tool crashed under `--mode rpc`, where custom components are unavailable.
 - Notes and options were lossy when a label itself ended with ` (Recommended)`.
 
