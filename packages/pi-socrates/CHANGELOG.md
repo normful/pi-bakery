@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `promptSnippet` and a `promptGuidelines` bullet, so the tool appears in the system prompt's available-tools list.
 - Program status (OSC 7501) while the picker waits, naming the question or the question count.
-- Custom rendering for the tool call and its answers, with `renderShell: "self"`.
+- Custom rendering for the tool call and its answers, with `renderShell: "self"`; the row paints its own pending, success, and error background.
 - A `★` marker for the recommended option, drawn outside the answer text.
 
 ### Changed

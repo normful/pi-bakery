@@ -41,6 +41,12 @@ describe("blocked statuses", () => {
     });
   });
 
+  it("keeps the whole message, prefix included, within the cap", () => {
+    const message = blockedStatusForQuestion("x".repeat(200)).message;
+    expect(message.length).toBeLessThanOrEqual(BLOCKED_STATUS_MAX_LENGTH);
+    expect(message.endsWith("…")).toBe(true);
+  });
+
   it("counts questions, singular and plural", () => {
     expect(blockedStatusForQuestionCount(1).message).toBe("socrates: 1 question to answer");
     expect(blockedStatusForQuestionCount(3).message).toBe("socrates: 3 questions to answer");

@@ -4,8 +4,11 @@ import { renderAskCall, renderAskResult, type AskDetails } from "../src/ask-rend
 
 const theme = {
   fg: (_color: string, text: string) => text,
+  bg: (color: string, text: string) => `[${color}]${text}`,
   bold: (text: string) => text,
 } as unknown as Theme;
+
+const baseContext = { outputPad: 0, isPartial: false, isError: false };
 
 function render(component: { render(width: number): readonly string[] }): string {
   return component.render(80).join("\n");
@@ -42,7 +45,7 @@ describe("socrates transcript rendering", () => {
       renderAskCall(
         { questions: [{ question: "Which auth?" }, { question: "Which cache?" }] },
         theme,
-        { outputPad: 0 },
+        baseContext,
       ),
     );
 
@@ -53,14 +56,18 @@ describe("socrates transcript rendering", () => {
 
   it("applies the output pad itself in self-shell mode", () => {
     const text = render(
-      renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, { outputPad: 3 }),
+      renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, {
+        ...baseContext,
+        outputPad: 3,
+      }),
     );
-    expect(text.split("\n").every((line) => line.startsWith("   ") || line === "")).toBe(true);
+    const lines = text.split("\n").filter((line) => line.length > 0);
+    expect(lines.every((line) => line.startsWith("[toolSuccessBg]   "))).toBe(true);
   });
 
   it("marks answered, cancelled and failed results", () => {
     const answered = render(
-      renderAskResult(result(), { isPartial: false, expanded: false }, theme, { outputPad: 0 }),
+      renderAskResult(result(), { isPartial: false, expanded: false }, theme, baseContext),
     );
     expect(answered).toContain("✓ auth Session");
     expect(answered).toContain("○ cache (cancelled)");
@@ -70,9 +77,10 @@ describe("socrates transcript rendering", () => {
         result({ content: [{ type: "text", text: "boom" }], isError: true }),
         { isPartial: false, expanded: false },
         theme,
-        { outputPad: 0 },
+        { ...baseContext, isError: true },
       ),
     );
     expect(failed).toContain("boom");
+    expect(failed).toContain("[toolErrorBg]");
   });
 });

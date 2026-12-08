@@ -6,7 +6,7 @@ import type {
   Theme,
   ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
-import { Text, type Component } from "@earendil-works/pi-tui";
+import { Box, Text, type Component } from "@earendil-works/pi-tui";
 import { toBlockedStatusText } from "./ask-blocked.js";
 import { formatSelection, type QuestionResult } from "./ask-logic.js";
 
@@ -20,6 +20,20 @@ interface AskRenderCallArgs {
 
 interface AskRenderContext {
   outputPad: number;
+  isPartial: boolean;
+  isError: boolean;
+}
+
+/** The tool row owns its background in self-shell mode. */
+function shell(text: string, theme: Theme, context: AskRenderContext): Component {
+  const tone = context.isPartial
+    ? "toolPendingBg"
+    : context.isError
+      ? "toolErrorBg"
+      : "toolSuccessBg";
+  const box = new Box(context.outputPad, 0, (line: string) => theme.bg(tone, line));
+  box.addChild(new Text(text, 0, 0));
+  return box;
 }
 
 export function renderAskCall(
@@ -34,7 +48,7 @@ export function renderAskCall(
   if (firstQuestion) {
     text += `\n${theme.fg("dim", toBlockedStatusText(firstQuestion, 96))}`;
   }
-  return new Text(text, context.outputPad, 0);
+  return shell(text, theme, context);
 }
 
 export function renderAskResult(
@@ -44,21 +58,20 @@ export function renderAskResult(
   context: AskRenderContext,
 ): Component {
   if (options.isPartial) {
-    return new Text(theme.fg("warning", "waiting for answers…"), context.outputPad, 0);
+    return shell(theme.fg("warning", "waiting for answers…"), theme, context);
   }
 
   if (result.isError) {
     const textPart = result.content.find((part) => part.type === "text");
     const message = textPart?.type === "text" ? textPart.text : "socrates failed";
-    return new Text(theme.fg("error", message), context.outputPad, 0);
+    return shell(theme.fg("error", message), theme, context);
   }
 
   const results = result.details?.results ?? [];
-  let text = theme.fg("toolTitle", theme.bold("socrates"));
-  for (const entry of results) {
+  const lines = results.map((entry) => {
     const answered = entry.selectedOptions.length > 0 || Boolean(entry.customInput);
     const marker = answered ? theme.fg("success", "✓") : theme.fg("muted", "○");
-    text += `\n ${marker} ${theme.fg("accent", entry.id)} ${theme.fg("text", formatSelection(entry, "session"))}`;
-  }
-  return new Text(text, context.outputPad, 0);
+    return ` ${marker} ${theme.fg("accent", entry.id)} ${theme.fg("text", formatSelection(entry, "session"))}`;
+  });
+  return shell(lines.join("\n"), theme, context);
 }

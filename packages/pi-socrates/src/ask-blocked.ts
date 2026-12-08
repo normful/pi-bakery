@@ -48,7 +48,11 @@ export function toBlockedStatusText(text: string, maxLength = BLOCKED_STATUS_MAX
 }
 
 export function blockedStatusForQuestion(question: string): AskBlockedStatus {
-  return { kind: "question", message: `${BLOCKED_STATUS_PREFIX}${toBlockedStatusText(question)}` };
+  const textBudget = BLOCKED_STATUS_MAX_LENGTH - BLOCKED_STATUS_PREFIX.length;
+  return {
+    kind: "question",
+    message: `${BLOCKED_STATUS_PREFIX}${toBlockedStatusText(question, textBudget)}`,
+  };
 }
 
 export function blockedStatusForQuestionCount(count: number): AskBlockedStatus {
