@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { createAskKeybindings } from "../src/ask-keybindings.js";
 import { testKeybindings } from "./support/keybindings.js";
 
 describe("ask keybindings", () => {
+  it("defines the socrates ids that pi's own table lacks", () => {
+    const piOnly = new KeybindingsManager(TUI_KEYBINDINGS, { "socrates.cancel": "x" });
+    expect(piOnly.matches("x", "socrates.cancel")).toBe(false);
+
+    const merged = createAskKeybindings(piOnly);
+    expect(merged.matches("x", "socrates.cancel")).toBe(true);
+  });
+
   it("binds pi's selection actions and the picker's own actions", () => {
     const keybindings = createAskKeybindings(testKeybindings());
 

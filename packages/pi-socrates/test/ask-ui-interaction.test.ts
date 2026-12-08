@@ -152,7 +152,7 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
     expect(result).toEqual({ selectedOptions: [] });
   });
 
-  it("clears inline note text with the clear-note key", async () => {
+  it("submits the option without a note after the clear-note key", async () => {
     const ui = {
       custom: async (factory: any) => {
         const tui = { requestRender() {} };
@@ -168,7 +168,7 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
         for (const ch of "note") component.handleInput(ch);
         component.handleInput("\u001b[Z");
         component.handleInput("\t");
-        component.handleInput("\u0003");
+        component.handleInput("\r");
         return result;
       },
     } as unknown as ExtensionUIContext;
@@ -178,7 +178,7 @@ describe("askSingleQuestionWithInlineNote interactive branches", () => {
       singleQuestion({ id: "clear", question: "Clear note test", options: [{ label: "A" }] }),
     );
 
-    expect(result).toEqual({ selectedOptions: [] });
+    expect(result).toEqual({ selectedOptions: ["A"] });
   });
 
   it("submits selected predefined option with Enter", async () => {
@@ -472,7 +472,7 @@ describe("askQuestionsWithTabs interactive branches", () => {
     });
   });
 
-  it("clears note text with the clear-note key in tab note editor and cancels", async () => {
+  it("submits the option without a note after clearing it in the tab note editor", async () => {
     const ui = {
       custom: async (factory: any) => {
         const tui = { requestRender() {} };
@@ -488,7 +488,8 @@ describe("askQuestionsWithTabs interactive branches", () => {
         for (const ch of "draft") component.handleInput(ch);
         component.handleInput("\u001b[Z");
         component.handleInput("\t");
-        component.handleInput("\u0003");
+        component.handleInput("\r");
+        component.handleInput("\r");
         return result;
       },
     } as unknown as ExtensionUIContext;
@@ -505,8 +506,8 @@ describe("askQuestionsWithTabs interactive branches", () => {
     ]);
 
     expect(result).toEqual({
-      cancelled: true,
-      selections: [{ selectedOptions: [] }],
+      cancelled: false,
+      selections: [{ selectedOptions: ["A"] }],
     });
   });
 

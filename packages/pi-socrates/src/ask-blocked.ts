@@ -11,10 +11,15 @@ export interface AskBlockedStatus {
 
 const EMPTY_TEXT_FALLBACK = "waiting for your answer";
 
+function stripMarkdownLinks(text: string): string {
+  // The link patterns rescan to the end of the input for every `[`, so a long run
+  // of unclosed brackets costs O(n^2). Nothing to do when "](" is absent.
+  if (!text.includes("](")) return text;
+  return text.replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+}
+
 function collapseToPlainText(text: string): string {
-  return text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+  return stripMarkdownLinks(text)
     .replace(/`([^`]*)`/g, "$1")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s{0,3}>\s?/gm, "")
@@ -26,8 +31,11 @@ function collapseToPlainText(text: string): string {
 }
 
 function truncateAtWordBoundary(text: string, maxLength: number): string {
-  if (text.length <= maxLength) return text;
-  const head = text.slice(0, maxLength - 1);
+  // Count code points, not UTF-16 units: slicing a surrogate pair mid-way would
+  // put a lone surrogate into the OSC 7501 payload and the call row.
+  const characters = Array.from(text);
+  if (characters.length <= maxLength) return text;
+  const head = characters.slice(0, maxLength - 1).join("");
   const lastSpace = head.lastIndexOf(" ");
   return `${(lastSpace > 0 ? head.slice(0, lastSpace) : head).trimEnd()}…`;
 }

@@ -318,7 +318,7 @@ export async function askQuestionsWithTabs(
         addLine(
           theme.fg(
             "customMessageLabel",
-            ` ←/→ switch tabs • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
+            ` ${keyPairHint(askKeybindings, "socrates.tab.previous", "socrates.tab.next", "switch tabs")} • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
           ),
         );
       };
@@ -379,10 +379,14 @@ export async function askQuestionsWithTabs(
         }
 
         const selectAction = preparedQuestion.multi ? "toggle/select" : "select";
+        const noteAction =
+          getQuestionNote(questionIndex, cursorOptionIndex).trim().length > 0
+            ? "edit note"
+            : "add note";
         addLine(
           theme.fg(
             "customMessageLabel",
-            ` ${keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move")} • ${keyActionHint(askKeybindings, "tui.select.confirm", selectAction)} • ${keyActionHint(askKeybindings, "socrates.note", "add note")} • ${keyPairHint(askKeybindings, "socrates.tab.previous", "socrates.tab.next", "switch tabs")} • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
+            ` ${keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move")} • ${keyActionHint(askKeybindings, "tui.select.confirm", selectAction)} • ${keyActionHint(askKeybindings, "socrates.note", noteAction)} • ${keyPairHint(askKeybindings, "socrates.tab.previous", "socrates.tab.next", "switch tabs")} • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
           ),
         );
       };

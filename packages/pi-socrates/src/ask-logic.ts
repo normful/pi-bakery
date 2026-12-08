@@ -81,7 +81,9 @@ export function isRecommendedOption(
  * answers are built from the raw labels the model sent.
  */
 export function recommendedDisplayLabel(optionLabel: string, isRecommended: boolean): string {
-  return isRecommended ? `${optionLabel}${RECOMMENDED_LABEL_SUFFIX}` : optionLabel;
+  if (!isRecommended) return optionLabel;
+  if (optionLabel.endsWith(RECOMMENDED_LABEL_SUFFIX)) return optionLabel;
+  return `${optionLabel}${RECOMMENDED_LABEL_SUFFIX}`;
 }
 
 export function buildSingleSelectionResult(

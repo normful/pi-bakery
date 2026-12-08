@@ -51,6 +51,13 @@ describe("socrates transcript rendering", () => {
     expect(text).toContain("Which auth?");
   });
 
+  it("applies the output pad itself in self-shell mode", () => {
+    const text = render(
+      renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, { outputPad: 3 }),
+    );
+    expect(text.split("\n").every((line) => line.startsWith("   ") || line === "")).toBe(true);
+  });
+
   it("marks answered, cancelled and failed results", () => {
     const answered = render(
       renderAskResult(result(), { isPartial: false, expanded: false }, theme, { outputPad: 0 }),

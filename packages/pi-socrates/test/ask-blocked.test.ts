@@ -25,6 +25,12 @@ describe("toBlockedStatusText", () => {
   it("falls back when nothing survives cleaning", () => {
     expect(toBlockedStatusText("**  **")).toBe("waiting for your answer");
   });
+
+  it("keeps surrogate pairs intact when capping", () => {
+    const text = toBlockedStatusText("😀".repeat(80));
+    expect(text.isWellFormed()).toBe(true);
+    expect(text.endsWith("…")).toBe(true);
+  });
 });
 
 describe("blocked statuses", () => {

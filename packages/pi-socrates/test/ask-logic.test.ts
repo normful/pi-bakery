@@ -27,6 +27,10 @@ describe("recommended option display", () => {
     expect(recommendedDisplayLabel("Fast", true)).toBe("Fast (Recommended)");
     expect(recommendedDisplayLabel("Fast", false)).toBe("Fast");
   });
+
+  it("does not duplicate a suffix the model wrote itself", () => {
+    expect(recommendedDisplayLabel("Use JWT (Recommended)", true)).toBe("Use JWT (Recommended)");
+  });
 });
 
 describe("buildSingleSelectionResult", () => {
