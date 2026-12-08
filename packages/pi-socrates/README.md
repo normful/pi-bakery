@@ -16,6 +16,10 @@ pi install npm:@normful/pi-socrates
 
 One question shows a quick picker. Multiple questions show tabs with a Submit tab to review everything before sending.
 
+<p align="center">
+  <img src="https://media.githubusercontent.com/media/normful/pi-bakery/main/screenshots/socrates-tabs.png" alt="pi-socrates tabs and Submit review" width="800">
+</p>
+
 Pi's suggestion is marked `★` and `(Recommended)`. Pick any option, or pick `Other` to type your own answer. Notes attach to any option.
 
 While the picker waits, terminals that implement [program status](https://www.superlogical.com/rex/docs/build/program-status) show Pi as blocked on the question.
