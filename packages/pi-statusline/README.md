@@ -50,7 +50,7 @@ The `⟐` symbol means "thinking" (same symbol used in bottom right footer also)
 
 ### Left side of footer below editor
 
-Context window usage warning emojis:
+Context window usage warning emojis (no emoji below 20%):
 
 - 🟦 when between 20% and 30%
 - 🟪 when between 30% and 40%
@@ -76,13 +76,18 @@ CPS values use a light color gradient:
 - **0–30 CPS**: red → yellow
 - **30–50 CPS**: yellow → blue
 - **50–100 CPS**: blue → cyan
-- **100+ CPS**: green
+- **100–150 CPS**: cyan → green
+- **150+ CPS**: green
 
 Cumulative session cost in millicents (1¢ = 1,000 m¢)
 
 Token ratios `3c:2i:1o` means a ratio of: 3 cached input, 2 uncached input: 1 output
 
 Ratios always rounded and normalized so output is 1.
+
+### Footer lines below the footer line
+
+Status texts other extensions publish with `ctx.ui.setStatus()` are shown on an extra line under the footer, sorted by key.
 
 ## Contributing (or lack thereof)
 

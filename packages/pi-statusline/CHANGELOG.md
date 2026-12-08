@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The elapsed timer now repaints on its own. It used to update a variable without asking the TUI for a frame, so it froze during long tool runs and while waiting for the first token.
+- Live CPS is measured against the start of the current phase instead of the start of the whole message, so a long thinking block no longer suppresses the text output rate.
+- Colors go through `theme.style()`, so terminals without truecolor get a mapped 256-color shade instead of raw RGB escapes.
+- Context usage and cost refresh on `message_end` and `session_compact` as well as turn boundaries, so compaction no longer leaves the stale pre-compaction percentage on screen.
+- The hash-colored directory and branch segments use the same path math as the built-in footer on Windows (`USERPROFILE`, backslash separators).
+
+### Fixed
+
+- The `Nc:Ni:1o` ratio showed `0i` on every cached session: `usage.input` is already the uncached portion, and the code subtracted cache reads and writes from it a second time.
+- Cumulative cost and token totals now include cache-warm `usage` entries, tool-result usage, and compaction/branch-summary usage.
+- A directory sharing the home prefix (`/Users/norman2` under `/Users/norman`) is no longer displayed as `~2`.
+- Status texts other extensions publish with `ctx.ui.setStatus()` stay visible. They were dropped because this extension replaces the only footer that rendered them.
+- The right-hand side of the footer is truncated instead of cut off when the terminal is narrow.
+
+### Removed
+
+- Local copies of event interfaces the host now exports, and the dead widget/footer dispose bookkeeping (`setWidget`/`setFooter` return `void`).
+
 ## [0.3.3] - 2026-10-01
 
 Corrected a comment that claimed the host does not export the event types this extension mirrors. No behaviour change.
