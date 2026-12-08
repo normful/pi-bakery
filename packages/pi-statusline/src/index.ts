@@ -1,61 +1,35 @@
-import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { AssistantMessageEvent } from "@earendil-works/pi-ai";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type {
   AgentEndEvent,
   BeforeAgentStartEvent,
   ExtensionAPI,
   ExtensionContext,
+  MessageEndEvent,
+  MessageStartEvent,
+  MessageUpdateEvent,
+  ModelSelectEvent,
+  SessionCompactEvent,
   SessionShutdownEvent,
   SessionStartEvent,
+  ThinkingLevelSelectEvent,
   TurnEndEvent,
   TurnStartEvent,
 } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
 import { safeDivide } from "./format.js";
 import {
-  calculateUsage,
   renderAboveEditorWidget,
   renderFooter,
   renderLastTurnMetrics,
   renderStreamingMetrics,
 } from "./render.js";
-import type { LastTurnAverages, Stats, TimerState, TurnCounts } from "./types.js";
-
-// Local mirrors of event types that @earendil-works/pi-coding-agent does export
-// (see its `dist/index.d.ts` re-exports). These began as local declarations from
-// before those exports existed; keep the shapes in sync with the host's.
-interface MessageStartEvent {
-  type: "message_start";
-  message: AgentMessage;
-}
-interface MessageUpdateEvent {
-  type: "message_update";
-  message: AgentMessage;
-  assistantMessageEvent: AssistantMessageEvent;
-}
-interface MessageEndEvent {
-  type: "message_end";
-  message: AgentMessage;
-}
-
-// Mirror of the host's exported `ModelSelectEvent`, as above.
-interface ModelSelectEvent {
-  type: "model_select";
-  model: { provider: string; id: string };
-  previousModel: { provider: string; id: string } | undefined;
-  source: string;
-}
-
-interface ThinkingLevelSelectEvent {
-  type: "thinking_level_select";
-  level: ThinkingLevel;
-  previousLevel: ThinkingLevel;
-}
+import { createElapsedTimer } from "./timer.js";
+import type { LastTurnAverages, Stats, TurnCounts } from "./types.js";
+import { createUsageTracker } from "./usage.js";
 
 // --- Module-level state (owned by the orchestrator; render.ts stays pure) ---
 
 const stats: Stats = {
-  // Map of turnIndex -> start timestamp for tracking runtimes
-  turnStartTimes: new Map<number, number>(),
   // Cached status values for footer
   contextPct: undefined as number | undefined,
   contextTokens: null,
@@ -75,7 +49,9 @@ const turnCounts: TurnCounts = {
   answerCharCount: 0,
   thinkingCharCount: 0,
   toolcallCharCount: 0,
+  phaseCharCount: 0,
   streamPhase: null,
+  phaseStartMs: 0,
 };
 
 const lastTurnAverages: LastTurnAverages = {
@@ -84,24 +60,21 @@ const lastTurnAverages: LastTurnAverages = {
   avgToolcallCps: null,
 };
 
-const timerState: TimerState = {
-  agentStartMs: null,
-  timerInterval: null,
-};
-
 // Simple stream start timestamp for CPS calculation
 let streamStartMs = 0;
 
-// Track old dispose functions so we can clean up on session reload
-let _prevWidgetAboveDispose: (() => void) | undefined;
-let _prevFooterDispose: (() => void) | undefined;
+// Captured from the widget/footer factory; the repaint tick needs it because the
+// host TUI has no idle render loop of its own.
+let footerTui: TUI | undefined;
 
-function clearTimer() {
-  if (timerState.timerInterval) {
-    clearInterval(timerState.timerInterval);
-    timerState.timerInterval = null;
-  }
-}
+const usageTracker = createUsageTracker();
+
+const timer = createElapsedTimer({
+  onElapsed: (elapsedMs) => {
+    stats.liveElapsed = elapsedMs;
+  },
+  requestRender: () => footerTui?.requestRender(),
+});
 
 /** Update cached context stats from a live ctx (called from event handlers only, not from render). */
 function updateContextStats(ctx: ExtensionContext) {
@@ -111,68 +84,73 @@ function updateContextStats(ctx: ExtensionContext) {
     stats.contextTokens = cu.tokens;
     stats.contextWindow = cu.contextWindow;
   }
-  stats.cachedUsage = calculateUsage(ctx);
+  // Leaf id is a complete staleness signal: the session is append-only and every
+  // append moves the leaf, so a repaint never re-sums the whole session.
+  stats.cachedUsage = usageTracker.get(ctx.sessionManager.getLeafId(), () =>
+    ctx.sessionManager.getEntries(),
+  );
+}
+
+function resetStreamCounts() {
+  turnCounts.answerCharCount = 0;
+  turnCounts.thinkingCharCount = 0;
+  turnCounts.toolcallCharCount = 0;
+  turnCounts.phaseCharCount = 0;
+  turnCounts.streamPhase = null;
+  turnCounts.phaseStartMs = 0;
+}
+
+function beginPhase(phase: "thinking" | "text" | "toolcall") {
+  turnCounts.streamPhase = phase;
+  turnCounts.phaseStartMs = Date.now();
+  turnCounts.phaseCharCount = 0;
 }
 
 export default function init(pi: ExtensionAPI) {
   pi.on("before_agent_start", (_event: BeforeAgentStartEvent, ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
 
-    // Hide built-in working loader row entirely
-    ctx.ui.setWorkingVisible(false);
-
-    timerState.agentStartMs = Date.now();
-  });
-
-  pi.on("turn_start", (event: TurnStartEvent, ctx: ExtensionContext) => {
-    if (!ctx.hasUI) return;
-
-    // Track turn start time by turnIndex
-    stats.turnStartTimes.set(event.turnIndex, event.timestamp);
-    updateContextStats(ctx);
-
-    // Start live elapsed timer - will be displayed in footer
-    clearTimer();
-    timerState.timerInterval = setInterval(() => {
-      if (!timerState.agentStartMs) return;
-      const elapsed = Date.now() - timerState.agentStartMs;
-      // Store in stats so footer can read it
-      stats.liveElapsed = elapsed;
-    }, 800);
-  });
-
-  pi.on("turn_end", (event: TurnEndEvent, ctx: ExtensionContext) => {
-    if (!ctx.hasUI) return;
-
-    stats.turnStartTimes.delete(event.turnIndex);
-    clearTimer();
+    timer.start();
+    // Don't show the previous run's total while the new run warms up.
     stats.liveElapsed = undefined;
+  });
+
+  pi.on("turn_start", (_event: TurnStartEvent, ctx: ExtensionContext) => {
+    if (!ctx.hasUI) return;
+    updateContextStats(ctx);
+    // Start the repaint tick so the footer's elapsed timer keeps moving.
+    timer.resumeTicking();
+  });
+
+  pi.on("turn_end", (_event: TurnEndEvent, ctx: ExtensionContext) => {
+    if (!ctx.hasUI) return;
+    timer.pauseTicking();
+    stats.liveElapsed = undefined;
+    resetStreamCounts();
     updateContextStats(ctx);
   });
 
   pi.on("agent_end", (_event: AgentEndEvent, ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
-    clearTimer();
-    if (timerState.agentStartMs) {
-      stats.liveElapsed = Date.now() - timerState.agentStartMs;
-    }
+    timer.pauseTicking();
+    stats.liveElapsed = timer.elapsed();
+  });
+
+  pi.on("session_compact", (_event: SessionCompactEvent, ctx: ExtensionContext) => {
+    if (!ctx.hasUI) return;
+    // Context usage goes unknown right after compaction; refresh so the footer
+    // stops showing the pre-compaction percentage.
+    updateContextStats(ctx);
   });
 
   pi.on("session_shutdown", (_event: SessionShutdownEvent, _ctx: ExtensionContext) => {
-    clearTimer();
+    timer.reset();
+    stats.liveElapsed = undefined;
     streamStartMs = 0;
+    resetStreamCounts();
     lastTurnAverages.avgAnswerCps = null;
     lastTurnAverages.avgThinkingCps = null;
     lastTurnAverages.avgToolcallCps = null;
-    // Dispose widget/footer subscriptions
-    if (_prevWidgetAboveDispose) {
-      _prevWidgetAboveDispose();
-      _prevWidgetAboveDispose = undefined;
-    }
-    if (_prevFooterDispose) {
-      _prevFooterDispose();
-      _prevFooterDispose = undefined;
-    }
   });
 
   // --- CPS tracking ---
@@ -183,10 +161,7 @@ export default function init(pi: ExtensionAPI) {
       lastTurnAverages.avgAnswerCps = null;
       lastTurnAverages.avgThinkingCps = null;
       lastTurnAverages.avgToolcallCps = null;
-      turnCounts.answerCharCount = 0;
-      turnCounts.thinkingCharCount = 0;
-      turnCounts.toolcallCharCount = 0;
-      turnCounts.streamPhase = null;
+      resetStreamCounts();
       streamStartMs = Date.now();
     }
   });
@@ -195,22 +170,25 @@ export default function init(pi: ExtensionAPI) {
     if (!ctx.hasUI) return;
     const ev = event.assistantMessageEvent;
     if (ev?.type === "thinking_start") {
-      turnCounts.streamPhase = "thinking";
+      beginPhase("thinking");
     }
     if (ev?.type === "text_start") {
-      turnCounts.streamPhase = "text";
+      beginPhase("text");
     }
     if (ev?.type === "toolcall_start") {
-      turnCounts.streamPhase = "toolcall";
+      beginPhase("toolcall");
     }
     if (ev?.type === "text_delta") {
       turnCounts.answerCharCount += ev.delta.length;
+      turnCounts.phaseCharCount += ev.delta.length;
     }
     if (ev?.type === "thinking_delta") {
       turnCounts.thinkingCharCount += ev.delta.length;
+      turnCounts.phaseCharCount += ev.delta.length;
     }
     if (ev?.type === "toolcall_delta") {
       turnCounts.toolcallCharCount += ev.delta.length;
+      turnCounts.phaseCharCount += ev.delta.length;
     }
   });
 
@@ -224,7 +202,13 @@ export default function init(pi: ExtensionAPI) {
         lastTurnAverages.avgToolcallCps = safeDivide(turnCounts.toolcallCharCount, elapsedMs);
       }
       streamStartMs = 0;
+      // Clear the phase so the live readout doesn't decay towards zero after the
+      // message finishes.
+      resetStreamCounts();
     }
+    // Tool results and compaction entries carry usage too; refresh so cost and the
+    // token ratios track every LLM call rather than only turn boundaries.
+    updateContextStats(ctx);
   });
 
   pi.on("session_start", (_event: SessionStartEvent, ctx: ExtensionContext) => {
@@ -232,27 +216,14 @@ export default function init(pi: ExtensionAPI) {
     // event.previousSessionFile: set for "new", "resume", "fork"
     if (!ctx.hasUI) return;
 
-    // Dispose previous widget/footer subscriptions before registering new ones
-    if (_prevWidgetAboveDispose) {
-      _prevWidgetAboveDispose();
-      _prevWidgetAboveDispose = undefined;
-    }
-    if (_prevFooterDispose) {
-      _prevFooterDispose();
-      _prevFooterDispose = undefined;
-    }
-
+    // Hide the built-in working row and its spinner once per session: the footer
+    // carries the elapsed timer instead, and an empty frame list also stops the
+    // loader's own animation tick.
+    ctx.ui.setWorkingVisible(false);
     ctx.ui.setWorkingIndicator({ frames: [] });
 
     // Reset stats
-    stats.turnStartTimes.clear();
-    stats.cachedUsage = {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      cost: 0,
-    };
+    stats.cachedUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
     updateContextStats(ctx);
     stats.gitBranch = "";
     stats.cwd = ctx.cwd;
@@ -261,10 +232,12 @@ export default function init(pi: ExtensionAPI) {
     stats.thinkingLevel = pi.getThinkingLevel();
 
     // Reset timer state
-    timerState.agentStartMs = null;
-    clearTimer();
+    timer.reset();
+    stats.liveElapsed = undefined;
+    resetStreamCounts();
 
-    const widgetAboveResult = ctx.ui.setWidget("widget-above", (_tui, theme) => {
+    ctx.ui.setWidget("widget-above", (tui, theme) => {
+      footerTui = tui;
       const renderStats = stats;
 
       return {
@@ -275,14 +248,16 @@ export default function init(pi: ExtensionAPI) {
         },
       };
     });
-    if (typeof widgetAboveResult === "function") _prevWidgetAboveDispose = widgetAboveResult;
 
-    const footerResult = ctx.ui.setFooter((_tui, theme, footerData) => {
+    ctx.ui.setFooter((tui, theme, footerData) => {
+      footerTui = tui;
       // Initialize git branch from footerData
       stats.gitBranch = footerData.getGitBranch() ?? "";
 
       const unsubBranch = footerData.onBranchChange(() => {
         stats.gitBranch = footerData.getGitBranch() ?? "";
+        // Nothing else requests a frame when the branch changes.
+        tui.requestRender();
       });
 
       return {
@@ -291,28 +266,29 @@ export default function init(pi: ExtensionAPI) {
         render(width: number): string[] {
           // Compute live metric parts at render time from orchestrator-owned state.
           const metricParts = [
-            ...renderStreamingMetrics(streamStartMs, turnCounts, Date.now()),
-            ...renderLastTurnMetrics(lastTurnAverages),
+            ...renderStreamingMetrics(theme, turnCounts, Date.now()),
+            ...renderLastTurnMetrics(theme, lastTurnAverages),
           ];
-          return renderFooter(width, theme, stats, metricParts);
+          return renderFooter(width, theme, stats, metricParts, [
+            ...footerData.getExtensionStatuses(),
+          ]);
         },
       };
     });
-    if (typeof footerResult === "function") _prevFooterDispose = footerResult;
   });
 
   // Listen for model changes to update the widget
-  pi.on("model_select", (_event: ModelSelectEvent, ctx: ExtensionContext) => {
+  pi.on("model_select", (event: ModelSelectEvent, ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
 
-    stats.modelProvider = String(ctx.model?.provider ?? "");
-    stats.modelId = String(ctx.model?.id ?? "");
+    stats.modelProvider = String(event.model?.provider ?? ctx.model?.provider ?? "");
+    stats.modelId = String(event.model?.id ?? ctx.model?.id ?? "");
   });
 
   // Listen for thinking level changes to update the widget
-  pi.on("thinking_level_select", (_event: ThinkingLevelSelectEvent, ctx: ExtensionContext) => {
+  pi.on("thinking_level_select", (event: ThinkingLevelSelectEvent, ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
 
-    stats.thinkingLevel = pi.getThinkingLevel();
+    stats.thinkingLevel = event.level ?? pi.getThinkingLevel();
   });
 }

@@ -1,8 +1,11 @@
 // ── CWD hash-color palette ──
 // 64 colors evenly distributed in hue, HSL → RGB computed once at module init.
-// Used to give each directory a consistent distinct color via raw ANSI escapes.
+// Callers turn an RGB triple into an escape via `theme.style()` so the terminal's
+// negotiated color mode (truecolor vs 256) is respected.
 
-export function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+export type Rgb = readonly [number, number, number];
+
+export function hslToRgb(h: number, s: number, l: number): Rgb {
   const c = (1 - Math.abs(2 * l - 1)) * s;
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
   const m = l - c / 2;
@@ -31,8 +34,8 @@ export function hslToRgb(h: number, s: number, l: number): [number, number, numb
   return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
 }
 
-export const CWD_COLORS: readonly [number, number, number][] = (() => {
-  const palette: [number, number, number][] = [];
+export const CWD_COLORS: readonly Rgb[] = (() => {
+  const palette: Rgb[] = [];
   for (let i = 0; i < 64; i++) {
     const hue = (i / 64) * 360;
     // Alternate saturation and lightness for more visual variety
@@ -53,7 +56,7 @@ export function hashString(str: string): number {
 }
 
 /** Pick a deterministic (hash-based) color from the palette for the given path segment text. */
-export function pickCwdColor(text: string): [number, number, number] {
+export function pickCwdColor(text: string): Rgb {
   const idx = hashString(text) % CWD_COLORS.length;
   const color = CWD_COLORS[idx];
   if (color) return color;
@@ -73,22 +76,17 @@ export function pickCwdColor(text: string): [number, number, number] {
 //   100–150: dull cyan → dull green
 //   150+:    dull green plateau
 
-export const SPEED_RESET = "\x1b[0m";
 export const SPEED_LUT_MAX = 200;
 
 // Dim endpoint colors (r, g, b) — no channel exceeds 190
-const DULL_RED: readonly [number, number, number] = [180, 50, 50];
-const DULL_YELLOW: readonly [number, number, number] = [190, 160, 40];
-const DULL_BLUE: readonly [number, number, number] = [50, 80, 190];
-const DULL_CYAN: readonly [number, number, number] = [40, 170, 180];
-const DULL_GREEN: readonly [number, number, number] = [50, 160, 60];
+const DULL_RED: Rgb = [180, 50, 50];
+const DULL_YELLOW: Rgb = [190, 160, 40];
+const DULL_BLUE: Rgb = [50, 80, 190];
+const DULL_CYAN: Rgb = [40, 170, 180];
+const DULL_GREEN: Rgb = [50, 160, 60];
 
 /** Linear interpolation between two RGB tuples. */
-export function lerpRgb(
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-  t: number,
-): [number, number, number] {
+export function lerpRgb(a: Rgb, b: Rgb, t: number): [number, number, number] {
   return [
     Math.round(a[0] + (b[0] - a[0]) * t),
     Math.round(a[1] + (b[1] - a[1]) * t),
@@ -96,37 +94,37 @@ export function lerpRgb(
   ];
 }
 
-export const buildSpeedColors: readonly string[] = (() => {
-  const lookup = Array.from<string>({ length: SPEED_LUT_MAX + 1 });
+export const SPEED_COLORS: readonly Rgb[] = (() => {
+  const lookup = Array.from<Rgb>({ length: SPEED_LUT_MAX + 1 });
   for (let i = 0; i <= SPEED_LUT_MAX; i++) {
-    let r: number, g: number, b: number;
+    let rgb: Rgb;
     if (i <= 30) {
       // 0-30: dull red → dull yellow
-      const t = i / 30;
-      [r, g, b] = lerpRgb(DULL_RED, DULL_YELLOW, t);
+      rgb = lerpRgb(DULL_RED, DULL_YELLOW, i / 30);
     } else if (i <= 50) {
       // 30-50: dull yellow → dull blue
-      const t = (i - 30) / 20;
-      [r, g, b] = lerpRgb(DULL_YELLOW, DULL_BLUE, t);
+      rgb = lerpRgb(DULL_YELLOW, DULL_BLUE, (i - 30) / 20);
     } else if (i <= 100) {
       // 50-100: dull blue → dull cyan
-      const t = (i - 50) / 50;
-      [r, g, b] = lerpRgb(DULL_BLUE, DULL_CYAN, t);
+      rgb = lerpRgb(DULL_BLUE, DULL_CYAN, (i - 50) / 50);
     } else if (i <= 150) {
       // 100-150: dull cyan → dull green
-      const t = (i - 100) / 50;
-      [r, g, b] = lerpRgb(DULL_CYAN, DULL_GREEN, t);
+      rgb = lerpRgb(DULL_CYAN, DULL_GREEN, (i - 100) / 50);
     } else {
       // 150+: dull green plateau
-      [r, g, b] = DULL_GREEN;
+      rgb = DULL_GREEN;
     }
-    lookup[i] = `\x1b[38;2;${r};${g};${b}m`;
+    lookup[i] = rgb;
   }
   return lookup;
 })();
 
-/** Clamp a value to the speed color LUT range [0, SPEED_LUT_MAX] and look up the ANSI color escape. */
-export function lookupSpeedColor(value: number): string {
-  const idx = Math.max(0, Math.min(SPEED_LUT_MAX, Math.round(value)));
-  return buildSpeedColors[idx] ?? "";
+/** Clamp a value to the speed color LUT range [0, SPEED_LUT_MAX]. */
+export function clampSpeedIndex(value: number): number {
+  return Math.max(0, Math.min(SPEED_LUT_MAX, Math.round(value)));
+}
+
+/** Look up the RGB triple for a speed value, clamped into the LUT. */
+export function lookupSpeedRgb(value: number): Rgb {
+  return SPEED_COLORS[clampSpeedIndex(value)] ?? DULL_GREEN;
 }
