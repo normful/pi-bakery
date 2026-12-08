@@ -1,14 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { lookupSpeedColor, SPEED_RESET } from "../src/color.js";
+import { describe, expect, it, vi } from "vitest";
+import { lookupSpeedRgb } from "../src/color.js";
 import {
   colorModelId,
+  formatCwdForDisplay,
   formatDuration,
   formatMetric,
   formatTokens,
+  getHomeDir,
   safeDivide,
+  splitLastSegment,
   truncatePath,
 } from "../src/format.js";
-import { fg, makeTheme } from "./helpers.js";
+import { fg, makeTheme, rgbText } from "./helpers.js";
 
 const theme = makeTheme();
 
@@ -72,14 +75,14 @@ describe("safeDivide", () => {
 });
 
 describe("formatMetric", () => {
-  it("wraps value with speed color, icon, unit and reset", () => {
-    expect(formatMetric(100, "cps", "≡")).toBe(`${lookupSpeedColor(100)}≡ 100cps${SPEED_RESET}`);
+  it("colors through theme.style so the terminal color mode is honored", () => {
+    expect(formatMetric(100, "cps", "≡", theme)).toBe(rgbText("≡ 100cps", lookupSpeedRgb(100)));
   });
 
   it("uses one decimal below 5 and rounding at/above 5", () => {
-    expect(formatMetric(2.34, "cps", "⟐")).toBe(`${lookupSpeedColor(2.34)}⟐ 2.3cps${SPEED_RESET}`);
-    expect(formatMetric(4.9, "cps", "≡")).toBe(`${lookupSpeedColor(4.9)}≡ 4.9cps${SPEED_RESET}`);
-    expect(formatMetric(5, "cps", "≡")).toBe(`${lookupSpeedColor(5)}≡ 5cps${SPEED_RESET}`);
+    expect(formatMetric(2.34, "cps", "⟐", theme)).toBe(rgbText("⟐ 2.3cps", lookupSpeedRgb(2.34)));
+    expect(formatMetric(4.9, "cps", "≡", theme)).toBe(rgbText("≡ 4.9cps", lookupSpeedRgb(4.9)));
+    expect(formatMetric(5, "cps", "≡", theme)).toBe(rgbText("≡ 5cps", lookupSpeedRgb(5)));
   });
 });
 
@@ -138,5 +141,97 @@ describe("truncatePath", () => {
     expect(truncatePath("/a/b")).toBe("/a/b");
     expect(truncatePath("/ab/cd/ef")).toBe("/ab/cd/ef");
     expect(truncatePath("short")).toBe("short");
+  });
+
+  it("abbreviates Windows paths with backslash separators", () => {
+    expect(truncatePath("C:\\Users\\norman\\code")).toBe("C:\\U\\n\\code");
+    expect(truncatePath("C:\\a\\b")).toBe("C:\\a\\b");
+  });
+
+  it("handles UNC and mixed-separator paths", () => {
+    expect(truncatePath("\\\\server\\share\\deep")).toBe("\\\\s\\s\\deep");
+    expect(truncatePath("~/code\\pi-bakery")).toBe("~/c\\pi-bakery");
+  });
+});
+
+describe("splitLastSegment", () => {
+  it("splits on the last POSIX separator, keeping it in the prefix", () => {
+    expect(splitLastSegment("~/.config/fish")).toEqual({
+      prefix: "~/.config/",
+      suffix: "fish",
+    });
+  });
+
+  it("splits a leading-separator path", () => {
+    expect(splitLastSegment("/proj")).toEqual({ prefix: "/", suffix: "proj" });
+  });
+
+  it("splits on the last Windows separator", () => {
+    expect(splitLastSegment("C:\\Users\\norman")).toEqual({
+      prefix: "C:\\Users\\",
+      suffix: "norman",
+    });
+  });
+
+  it("returns an empty prefix when there is no separator", () => {
+    expect(splitLastSegment("main")).toEqual({ prefix: "", suffix: "main" });
+    expect(splitLastSegment("")).toEqual({ prefix: "", suffix: "" });
+  });
+});
+
+describe("formatCwdForDisplay", () => {
+  it("returns the path unchanged when home is unknown", () => {
+    expect(formatCwdForDisplay("/proj/app", undefined)).toBe("/proj/app");
+    expect(formatCwdForDisplay("/proj/app", "")).toBe("/proj/app");
+  });
+
+  it("collapses home itself to ~", () => {
+    expect(formatCwdForDisplay("/home/test", "/home/test")).toBe("~");
+  });
+
+  it("collapses paths inside home", () => {
+    expect(formatCwdForDisplay("/home/test/code/app", "/home/test")).toBe("~/code/app");
+  });
+
+  it("does not treat a sibling directory sharing the prefix as inside home", () => {
+    // Regression: a plain startsWith() turned /Users/norman2/x into "~2/x".
+    expect(formatCwdForDisplay("/home/test2/x", "/home/test")).toBe("/home/test2/x");
+    expect(formatCwdForDisplay("/home/tester", "/home/test")).toBe("/home/tester");
+  });
+
+  it("leaves paths outside home alone", () => {
+    expect(formatCwdForDisplay("/var/log", "/home/test")).toBe("/var/log");
+  });
+});
+
+describe("getHomeDir", () => {
+  it("prefers HOME", () => {
+    vi.stubEnv("HOME", "/home/test");
+    vi.stubEnv("USERPROFILE", "C:\\Users\\test");
+    try {
+      expect(getHomeDir()).toBe("/home/test");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("falls back to USERPROFILE on Windows", () => {
+    vi.stubEnv("HOME", "");
+    vi.stubEnv("USERPROFILE", "C:\\Users\\test");
+    try {
+      expect(getHomeDir()).toBe("C:\\Users\\test");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("returns undefined when neither is set", () => {
+    vi.stubEnv("HOME", "");
+    vi.stubEnv("USERPROFILE", "");
+    try {
+      expect(getHomeDir()).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

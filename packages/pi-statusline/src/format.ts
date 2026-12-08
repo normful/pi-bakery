@@ -1,5 +1,7 @@
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { lookupSpeedColor, SPEED_RESET } from "./color.js";
+import { rgbColor } from "@earendil-works/pi-tui";
+import { lookupSpeedRgb } from "./color.js";
 
 export function colorModelId(modelId: string, theme: Theme): string {
   // Build colored version of model ID highlighting "omni" and trailing "free".
@@ -41,13 +43,48 @@ export function colorModelId(modelId: string, theme: Theme): string {
   return parts.join("");
 }
 
-/** Abbreviate path segments (except the last) to first char, unless ≤3 chars. */
+/** Split a path into everything up to and including the last separator, plus the final segment. */
+export function splitLastSegment(path: string): { prefix: string; suffix: string } {
+  const idx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  if (idx < 0) return { prefix: "", suffix: path };
+  return { prefix: path.slice(0, idx + 1), suffix: path.slice(idx + 1) };
+}
+
+/**
+ * Abbreviate path segments (except the last) to first char, unless ≤3 chars.
+ * Splits on both separators so Windows paths abbreviate the same way as POSIX ones.
+ */
 export function truncatePath(path: string): string {
-  if (path === "" || path === "/") return path;
-  const parts = path.split("/");
-  return parts
-    .map((part, i) => (i < parts.length - 1 && part.length > 3 ? part.charAt(0) : part))
-    .join("/");
+  if (path === "") return path;
+  const parts = path.split(/[\\/]/);
+  if (parts.length <= 1) return path;
+  const separators = path.match(/[\\/]/g) ?? [];
+  let out = "";
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] ?? "";
+    const isFinal = i === parts.length - 1;
+    out += !isFinal && part.length > 3 ? part.charAt(0) : part;
+    if (!isFinal) out += separators[i] ?? "/";
+  }
+  return out;
+}
+
+/** Home directory for display purposes, honoring Windows' `USERPROFILE`. */
+export function getHomeDir(): string | undefined {
+  return process.env.HOME || process.env.USERPROFILE || undefined;
+}
+
+/**
+ * Replace a leading home directory with `~`, using path math rather than a string
+ * prefix so `/Users/norman2` is not mistaken for a child of `/Users/norman`.
+ */
+export function formatCwdForDisplay(cwd: string, home: string | undefined): string {
+  if (!home) return cwd;
+  const rel = relative(resolve(home), resolve(cwd));
+  const insideHome =
+    rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+  if (!insideHome) return cwd;
+  return rel === "" ? "~" : `~${sep}${rel}`;
 }
 
 /** Safe division that returns 0 for non-positive denominators (to avoid Infinity/NaN). */
@@ -57,9 +94,10 @@ export function safeDivide(numerator: number, denominatorMs: number): number {
 }
 
 /** Format a speed value into a colored string with icon and unit. */
-export function formatMetric(value: number, unit: string, icon: string): string {
+export function formatMetric(value: number, unit: string, icon: string, theme: Theme): string {
   const display = value < 5 ? value.toFixed(1) : String(Math.round(value));
-  return `${lookupSpeedColor(value)}${icon} ${display}${unit}${SPEED_RESET}`;
+  const [r, g, b] = lookupSpeedRgb(value);
+  return theme.style(`${icon} ${display}${unit}`, { fg: rgbColor(r, g, b) });
 }
 
 export const formatTokens = (n: number): string => {
