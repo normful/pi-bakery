@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The elapsed timer updates every 250 ms instead of 800 ms, and its interval is unref'd so it cannot hold the process open.
 - The elapsed timer now repaints on its own. It used to update a variable without asking the TUI for a frame, so it froze during long tool runs and while waiting for the first token.
 - Live CPS is measured against the start of the current phase instead of the start of the whole message, so a long thinking block no longer suppresses the text output rate.
 - Colors go through `theme.style()`, so terminals without truecolor get a mapped 256-color shade instead of raw RGB escapes.

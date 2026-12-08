@@ -116,6 +116,29 @@ describe("createElapsedTimer", () => {
     expect(requestRender).toHaveBeenCalledTimes(1);
   });
 
+  it("unrefs the tick so an idle process can still exit", () => {
+    const unref = vi.fn();
+    const intervalSpy = vi
+      .spyOn(globalThis, "setInterval")
+      .mockReturnValue({ unref } as unknown as ReturnType<typeof setInterval>);
+    try {
+      const timer = createElapsedTimer({ onElapsed: vi.fn(), requestRender: vi.fn() });
+      timer.start();
+      timer.resumeTicking();
+      expect(unref).toHaveBeenCalledTimes(1);
+      // Only on creation; a repeat resume must not spawn a second interval.
+      timer.resumeTicking();
+      expect(unref).toHaveBeenCalledTimes(1);
+    } finally {
+      intervalSpy.mockRestore();
+    }
+  });
+
+  it("defaults to a sub-second tick", () => {
+    // The display carries a tenth of a second, so 800 ms made it look stuck.
+    expect(DEFAULT_TICK_MS).toBeLessThanOrEqual(250);
+  });
+
   it("honors a custom tick interval and clock", () => {
     const onElapsed = vi.fn();
     let now = 5_000;

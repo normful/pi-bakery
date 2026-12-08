@@ -1,5 +1,9 @@
-/** Default tick: fast enough that the seconds digit never looks stuck. */
-export const DEFAULT_TICK_MS = 800;
+/**
+ * Default tick. The TUI coalesces frames to one per 16 ms, and a tick whose text is
+ * unchanged emits no terminal write at all, so this is a display-smoothness choice
+ * rather than a cost one.
+ */
+export const DEFAULT_TICK_MS = 250;
 
 export interface ElapsedTimerOptions {
   /** Receives the elapsed milliseconds since `start()`. */
@@ -57,6 +61,9 @@ export function createElapsedTimer(options: ElapsedTimerOptions): ElapsedTimer {
         options.onElapsed(ms);
         options.requestRender();
       }, tickMs);
+      // Same as the host's own animation loops: never keep the process alive just
+      // to repaint a clock.
+      handle.unref?.();
     },
     pauseTicking() {
       stopTicking();
