@@ -20,7 +20,11 @@ export function keyPairHint(
   second: Keybinding,
   description: string,
 ): string {
-  return `${keyTextOf(keybindings, first)}/${keyTextOf(keybindings, second)} ${description}`;
+  // A user can unbind both ids with `[]`; the hint then names only the action.
+  const firstKeys = keyTextOf(keybindings, first);
+  const secondKeys = keyTextOf(keybindings, second);
+  const keys = [firstKeys, secondKeys].filter((key) => key.length > 0).join("/");
+  return keys ? `${keys} ${description}` : description;
 }
 
 /** One action and its description, for example `enter submit`. */
