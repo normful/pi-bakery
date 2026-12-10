@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
 ### Added
 
-- The footer's left side shows the wall-clock time of the last LLM response, so a chat left idle for hours reads as stale at a glance. A response that arrived on an earlier day carries its date, and the clock is seeded from the transcript when a session is resumed. The footer schedules a single repaint at the next local midnight, so the date appears without waiting for a keystroke.
+- The footer shows the wall-clock time of the last LLM response (`22:12`, or `Dec 7 23:05` once it falls on an earlier day), so a chat left idle for hours reads as stale at a glance. The clock is seeded from the transcript when a session is resumed, and the footer repaints itself at midnight so the date appears without waiting for a keystroke.
 
 ## [0.3.4] - 2026-12-08
 
@@ -57,6 +59,7 @@ Republished against the Pi 0.99.1 host packages. Nothing in the extension change
 - Initial release: replaces the default Pi TUI footer and adds an above-editor widget showing the working directory (hash-colored per path segment), git branch, active model and thinking level, context fill, token usage, live streaming CPS with per-phase breakdown, session cost, and cache/non-cache/output token ratio.
 
 [Unreleased]: https://github.com/normful/pi-bakery/commits/main/packages/pi-statusline
+[0.4.0]: https://www.npmjs.com/package/@normful/pi-statusline/v/0.4.0
 [0.3.4]: https://www.npmjs.com/package/@normful/pi-statusline/v/0.3.4
 [0.3.3]: https://www.npmjs.com/package/@normful/pi-statusline/v/0.3.3
 [0.3.2]: https://www.npmjs.com/package/@normful/pi-statusline/v/0.3.2
