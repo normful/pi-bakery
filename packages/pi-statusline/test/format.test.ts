@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { lookupSpeedRgb } from "../src/color.js";
 import {
   colorModelId,
+  formatClock,
   formatCwdForDisplay,
   formatDuration,
   formatMetric,
@@ -258,5 +259,33 @@ describe("getHomeDir", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("formatClock", () => {
+  const at = (y: number, m: number, d: number, h = 0, min = 0) =>
+    new Date(y, m, d, h, min).getTime();
+
+  it("shows HH:MM alone on the current local day", () => {
+    expect(formatClock(at(2026, 11, 8, 14, 32), at(2026, 11, 8, 23, 59))).toBe("14:32");
+  });
+
+  it("zero-pads the hour and the minute", () => {
+    expect(formatClock(at(2026, 11, 8, 9, 5), at(2026, 11, 8, 9, 6))).toBe("09:05");
+    expect(formatClock(at(2026, 11, 8, 0, 0), at(2026, 11, 8, 0, 1))).toBe("00:00");
+  });
+
+  it("adds the date once the response is from another day", () => {
+    expect(formatClock(at(2026, 11, 8, 14, 32), at(2026, 11, 9, 1, 0))).toBe("Dec 8 14:32");
+    expect(formatClock(at(2026, 0, 1, 23, 58), at(2026, 0, 2, 0, 1))).toBe("Jan 1 23:58");
+  });
+
+  it("adds the year when the response is from another year", () => {
+    expect(formatClock(at(2025, 11, 8, 14, 32), at(2026, 0, 1, 0, 0))).toBe("Dec 8 2025 14:32");
+  });
+
+  it("truncates seconds rather than rounding them into the next minute", () => {
+    const last = new Date(2026, 11, 8, 14, 32, 59).getTime();
+    expect(formatClock(last, at(2026, 11, 8, 15, 0))).toBe("14:32");
   });
 });

@@ -23,6 +23,7 @@ import {
   renderLastTurnMetrics,
   renderStreamingMetrics,
 } from "./render.js";
+import { findLastResponseAt } from "./session.js";
 import { createElapsedTimer } from "./timer.js";
 import type { LastTurnAverages, Stats, TurnCounts } from "./types.js";
 import { createUsageTracker } from "./usage.js";
@@ -38,6 +39,8 @@ const stats: Stats = {
   cwd: process.cwd(),
   // Live elapsed timer (for footer display)
   liveElapsed: undefined as number | undefined,
+  // When the last LLM response arrived (for footer display)
+  lastResponseAt: null as number | null,
   // Model info for footer
   modelProvider: "",
   modelId: "",
@@ -146,6 +149,7 @@ export default function init(pi: ExtensionAPI) {
   pi.on("session_shutdown", (_event: SessionShutdownEvent, _ctx: ExtensionContext) => {
     timer.reset();
     stats.liveElapsed = undefined;
+    stats.lastResponseAt = null;
     streamStartMs = 0;
     resetStreamCounts();
     lastTurnAverages.avgAnswerCps = null;
@@ -194,17 +198,21 @@ export default function init(pi: ExtensionAPI) {
 
   pi.on("message_end", (event: MessageEndEvent, ctx: ExtensionContext) => {
     if (!ctx.hasUI) return;
-    if (event.message?.role === "assistant" && streamStartMs > 0) {
-      const elapsedMs = Date.now() - streamStartMs;
-      if (elapsedMs > 0) {
-        lastTurnAverages.avgAnswerCps = safeDivide(turnCounts.answerCharCount, elapsedMs);
-        lastTurnAverages.avgThinkingCps = safeDivide(turnCounts.thinkingCharCount, elapsedMs);
-        lastTurnAverages.avgToolcallCps = safeDivide(turnCounts.toolcallCharCount, elapsedMs);
+    if (event.message?.role === "assistant") {
+      // Stamped here so an idle chat can be judged stale at a glance.
+      stats.lastResponseAt = Date.now();
+      if (streamStartMs > 0) {
+        const elapsedMs = Date.now() - streamStartMs;
+        if (elapsedMs > 0) {
+          lastTurnAverages.avgAnswerCps = safeDivide(turnCounts.answerCharCount, elapsedMs);
+          lastTurnAverages.avgThinkingCps = safeDivide(turnCounts.thinkingCharCount, elapsedMs);
+          lastTurnAverages.avgToolcallCps = safeDivide(turnCounts.toolcallCharCount, elapsedMs);
+        }
+        streamStartMs = 0;
+        // Clear the phase so the live readout doesn't decay towards zero after the
+        // message finishes.
+        resetStreamCounts();
       }
-      streamStartMs = 0;
-      // Clear the phase so the live readout doesn't decay towards zero after the
-      // message finishes.
-      resetStreamCounts();
     }
     // Tool results and compaction entries carry usage too; refresh so cost and the
     // token ratios track every LLM call rather than only turn boundaries.
@@ -225,6 +233,9 @@ export default function init(pi: ExtensionAPI) {
     // Reset stats
     stats.cachedUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
     updateContextStats(ctx);
+    // A resumed session already holds responses; seed the clock from the transcript so
+    // a chat abandoned hours ago reads as stale the moment it reopens.
+    stats.lastResponseAt = findLastResponseAt(ctx.sessionManager.getEntries());
     stats.gitBranch = "";
     stats.cwd = ctx.cwd;
     stats.modelProvider = String(ctx.model?.provider ?? "");
@@ -265,13 +276,19 @@ export default function init(pi: ExtensionAPI) {
         invalidate() {},
         render(width: number): string[] {
           // Compute live metric parts at render time from orchestrator-owned state.
+          const now = Date.now();
           const metricParts = [
-            ...renderStreamingMetrics(theme, turnCounts, Date.now()),
+            ...renderStreamingMetrics(theme, turnCounts, now),
             ...renderLastTurnMetrics(theme, lastTurnAverages),
           ];
-          return renderFooter(width, theme, stats, metricParts, [
-            ...footerData.getExtensionStatuses(),
-          ]);
+          return renderFooter(
+            width,
+            theme,
+            stats,
+            metricParts,
+            [...footerData.getExtensionStatuses()],
+            now,
+          );
         },
       };
     });

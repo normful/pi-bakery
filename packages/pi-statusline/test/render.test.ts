@@ -27,6 +27,7 @@ function makeStats(overrides: Partial<Stats> = {}): Stats {
     gitBranch: "",
     cwd: "/proj/myapp",
     liveElapsed: undefined,
+    lastResponseAt: null,
     modelProvider: "",
     modelId: "",
     thinkingLevel: "off" as ThinkingLevel,
@@ -75,6 +76,33 @@ describe("renderContextInfo", () => {
   it("appends the live elapsed timer when set", () => {
     const parts = renderContextInfo(theme, makeStats({ contextPct: null, liveElapsed: 1_500 }));
     expect(parts).toContain(fg("syntaxOperator", "⏱ 1.5s"));
+  });
+
+  it("omits the last-response clock until a response has arrived", () => {
+    const parts = renderContextInfo(theme, makeStats({ contextPct: null }));
+    expect(parts).toEqual([fg("syntaxType", "--%")]);
+  });
+
+  it("appends the last-response clock, measured against the injected now", () => {
+    const now = new Date(2026, 11, 8, 14, 40).getTime();
+    const last = new Date(2026, 11, 8, 14, 32).getTime();
+    const parts = renderContextInfo(
+      theme,
+      makeStats({ contextPct: null, lastResponseAt: last }),
+      now,
+    );
+    expect(parts).toContain(fg("dim", "14:32"));
+  });
+
+  it("trails the elapsed timer so live duration reads before wall clock", () => {
+    const now = new Date(2026, 11, 8, 14, 40).getTime();
+    const last = new Date(2026, 11, 8, 14, 32).getTime();
+    const parts = renderContextInfo(
+      theme,
+      makeStats({ contextPct: null, liveElapsed: 1_500, lastResponseAt: last }),
+      now,
+    );
+    expect(parts.at(-1)).toBe(fg("dim", "14:32"));
   });
 });
 

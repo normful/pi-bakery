@@ -133,3 +133,36 @@ export function formatDuration(ms: number): string {
   const days = Math.floor(totalSeconds / 86400);
   return `${days}d ${hours % 24}h ${minutes % 60}m ${seconds}`;
 }
+
+const MONTH_ABBREVIATIONS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/**
+ * Wall-clock time of `ms` in local time at minute resolution, prefixed with the date
+ * once it falls on another day so `09:15` can never be read as today's.
+ */
+export function formatClock(ms: number, nowMs: number): string {
+  const then = new Date(ms);
+  const now = new Date(nowMs);
+  const clock = `${String(then.getHours()).padStart(2, "0")}:${String(then.getMinutes()).padStart(2, "0")}`;
+  const month = MONTH_ABBREVIATIONS[then.getMonth()] ?? "";
+  if (then.getFullYear() !== now.getFullYear()) {
+    return `${month} ${then.getDate()} ${then.getFullYear()} ${clock}`;
+  }
+  if (then.getMonth() !== now.getMonth() || then.getDate() !== now.getDate()) {
+    return `${month} ${then.getDate()} ${clock}`;
+  }
+  return clock;
+}

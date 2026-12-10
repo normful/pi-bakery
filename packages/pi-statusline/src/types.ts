@@ -15,6 +15,8 @@ export interface Stats {
   gitBranch: string;
   cwd: string;
   liveElapsed: number | undefined;
+  /** When the last LLM response arrived, so an idle chat can be judged stale. */
+  lastResponseAt: number | null;
   modelProvider: string;
   modelId: string;
   thinkingLevel: ThinkingLevel;
