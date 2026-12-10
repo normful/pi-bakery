@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createElapsedTimer, DEFAULT_TICK_MS } from "../src/timer.js";
+import {
+  createElapsedTimer,
+  createMidnightRepaint,
+  DEFAULT_TICK_MS,
+  msUntilNextLocalMidnight,
+} from "../src/timer.js";
 
 describe("createElapsedTimer", () => {
   beforeEach(() => {
@@ -154,5 +159,106 @@ describe("createElapsedTimer", () => {
     now += 250;
     vi.advanceTimersByTime(250);
     expect(onElapsed).toHaveBeenCalledWith(250);
+  });
+});
+
+describe("msUntilNextLocalMidnight", () => {
+  it("measures the remainder of the current local day", () => {
+    const now = new Date(2026, 11, 8, 22, 12).getTime();
+    expect(msUntilNextLocalMidnight(now)).toBe(108 * 60 * 1000);
+  });
+
+  it("rolls a full day when the clock is already at midnight", () => {
+    const now = new Date(2026, 11, 8, 0, 0).getTime();
+    expect(msUntilNextLocalMidnight(now)).toBe(24 * 60 * 60 * 1000);
+  });
+
+  it("rolls across a month boundary", () => {
+    const now = new Date(2026, 11, 31, 23, 0).getTime();
+    expect(msUntilNextLocalMidnight(now)).toBe(60 * 60 * 1000);
+  });
+
+  it("floors a sub-second remainder so the timer cannot spin", () => {
+    const now = new Date(2026, 11, 8, 23, 59, 59, 500).getTime();
+    expect(msUntilNextLocalMidnight(now)).toBe(1_000);
+  });
+});
+
+describe("createMidnightRepaint", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 8, 22, 12));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("repaints once the local day rolls over", () => {
+    const requestRender = vi.fn();
+    const repaint = createMidnightRepaint({ requestRender });
+
+    repaint.start();
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    expect(requestRender).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(48 * 60 * 1000);
+    expect(requestRender).toHaveBeenCalledTimes(1);
+  });
+
+  it("reschedules for the following midnight", () => {
+    const requestRender = vi.fn();
+    const repaint = createMidnightRepaint({ requestRender });
+
+    repaint.start();
+    vi.advanceTimersByTime(3 * 24 * 60 * 60 * 1000);
+    expect(requestRender).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not stack timers when start is called repeatedly", () => {
+    const requestRender = vi.fn();
+    const repaint = createMidnightRepaint({ requestRender });
+
+    repaint.start();
+    repaint.start();
+    vi.advanceTimersByTime(2 * 60 * 60 * 1000);
+    expect(requestRender).toHaveBeenCalledTimes(1);
+  });
+
+  it("stop cancels the pending repaint", () => {
+    const requestRender = vi.fn();
+    const repaint = createMidnightRepaint({ requestRender });
+
+    repaint.start();
+    repaint.stop();
+    vi.advanceTimersByTime(48 * 60 * 60 * 1000);
+    expect(requestRender).not.toHaveBeenCalled();
+  });
+
+  it("restarts after stop", () => {
+    const requestRender = vi.fn();
+    const repaint = createMidnightRepaint({ requestRender });
+
+    repaint.start();
+    repaint.stop();
+    repaint.start();
+    vi.advanceTimersByTime(2 * 60 * 60 * 1000);
+    expect(requestRender).toHaveBeenCalledTimes(1);
+  });
+
+  it("unrefs the timeout so an idle process can still exit", () => {
+    const unref = vi.fn();
+    const timeoutSpy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockReturnValue({ unref } as unknown as ReturnType<typeof setTimeout>);
+    try {
+      const repaint = createMidnightRepaint({ requestRender: vi.fn() });
+      repaint.start();
+      expect(unref).toHaveBeenCalledTimes(1);
+      repaint.start();
+      expect(unref).toHaveBeenCalledTimes(1);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 });

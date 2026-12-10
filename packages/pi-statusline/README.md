@@ -61,7 +61,7 @@ Actual context tokens / context window (e.g. `12.5K/200K`) |
 
 Live elapsed timer: ⏱
 
-Wall-clock time of the last LLM response (e.g. `14:32`), prefixed with the date once the response arrived on an earlier day (`Dec 7 23:05`). Lets you step away for hours and see how stale the chat is when you come back.
+Wall-clock time of the last LLM response (e.g. `14:32`), prefixed with the date once the response arrived on an earlier day (`Dec 7 23:05`). Lets you step away for hours and see how stale the chat is when you come back. It repaints itself at midnight, so the date appears even if the session sits untouched.
 
 ### Right side of footer below editor
 

@@ -24,7 +24,7 @@ import {
   renderStreamingMetrics,
 } from "./render.js";
 import { findLastResponseAt } from "./session.js";
-import { createElapsedTimer } from "./timer.js";
+import { createElapsedTimer, createMidnightRepaint } from "./timer.js";
 import type { LastTurnAverages, Stats, TurnCounts } from "./types.js";
 import { createUsageTracker } from "./usage.js";
 
@@ -76,6 +76,12 @@ const timer = createElapsedTimer({
   onElapsed: (elapsedMs) => {
     stats.liveElapsed = elapsedMs;
   },
+  requestRender: () => footerTui?.requestRender(),
+});
+
+// One frame per day, so the footer's response clock gains its date at midnight even
+// while the session sits untouched.
+const midnightRepaint = createMidnightRepaint({
   requestRender: () => footerTui?.requestRender(),
 });
 
@@ -148,6 +154,7 @@ export default function init(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", (_event: SessionShutdownEvent, _ctx: ExtensionContext) => {
     timer.reset();
+    midnightRepaint.stop();
     stats.liveElapsed = undefined;
     stats.lastResponseAt = null;
     streamStartMs = 0;
@@ -259,6 +266,8 @@ export default function init(pi: ExtensionAPI) {
         },
       };
     });
+
+    midnightRepaint.start();
 
     ctx.ui.setFooter((tui, theme, footerData) => {
       footerTui = tui;
