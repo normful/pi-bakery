@@ -1022,3 +1022,60 @@ describe("skip option", () => {
     expect(getTextContent(result)).toContain("reserved by the picker");
   });
 });
+
+describe("skip keeps the tool surface unchanged", () => {
+  it("adds no schema field and no prompt guideline", () => {
+    const tool = createAskTool();
+    const questionProperties = (tool.parameters as any).properties.questions.items.properties;
+
+    expect(Object.keys(questionProperties).sort()).toEqual([
+      "id",
+      "markdownCtx",
+      "multi",
+      "options",
+      "question",
+      "recommended",
+    ]);
+    expect(tool.promptGuidelines).toHaveLength(1);
+  });
+
+  it("rejects a reserved label however the picker would render it", async () => {
+    for (const label of [
+      "Skip this question (Recommended)",
+      "  Skip this question  ",
+      "**Skip this question**",
+      "`Explain this question`",
+    ]) {
+      const tool = createAskTool();
+      const result = await tool.execute(
+        "call-reserved-rendered",
+        singleQuestionParams({ options: [{ label }] }),
+        undefined,
+        undefined,
+        { mode: "tui", hasUI: true, ui: uiWithCustomQueue([]) } as any,
+      );
+
+      expect(result.isError, label).toBe(true);
+      expect(getTextContent(result)).toContain("reserved by the picker");
+    }
+  });
+
+  it("still accepts an ordinary label that ends with the recommended suffix", async () => {
+    const tool = createAskTool();
+    const label = "Use JWT (Recommended)";
+    const result = await tool.execute(
+      "call-suffix-ok",
+      singleQuestionParams({ options: [{ label }] }),
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([{ cancelled: false, selectedOption: label, note: "" }]),
+      } as any,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result.details?.results?.[0]?.selectedOptions).toEqual([label]);
+  });
+});

@@ -9,6 +9,7 @@ import { loadConfig } from "./ask-config.js";
 import {
   EXPLAIN_OPTION,
   OTHER_OPTION,
+  RECOMMENDED_LABEL_SUFFIX,
   SKIP_OPTION,
   formatSelection,
   type AskQuestion,
@@ -54,6 +55,29 @@ const AskParamsSchema = Type.Object({
 
 type AskParams = Static<typeof AskParamsSchema>;
 
+const RESERVED_LABELS: readonly string[] = [OTHER_OPTION, EXPLAIN_OPTION, SKIP_OPTION];
+
+/**
+ * The text a label would render as. The picker trims labels and appends the
+ * recommended suffix for display only, and markdown emphasis around a whole
+ * label renders it as the same row, so `**Skip this question**` would shadow a
+ * reserved row without this projection.
+ */
+function plainLabelForReservedCheck(label: string): string {
+  let text = label.trim();
+  if (text.endsWith(RECOMMENDED_LABEL_SUFFIX)) {
+    text = text.slice(0, -RECOMMENDED_LABEL_SUFFIX.length).trim();
+  }
+  text = text.replace(/^[`*_~]+/, "").replace(/[`*_~]+$/, "");
+  if (text.startsWith("<u>")) text = text.slice(3);
+  if (text.endsWith("</u>")) text = text.slice(0, -4);
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function isReservedLabel(label: string): boolean {
+  return RESERVED_LABELS.includes(plainLabelForReservedCheck(label));
+}
+
 function validateQuestions(questions: AskParams["questions"]): string[] {
   const errors: string[] = [];
   for (let i = 0; i < questions.length; i++) {
@@ -84,11 +108,7 @@ function validateQuestions(questions: AskParams["questions"]): string[] {
         const opt = q.options[j];
         if (!opt || typeof opt.label !== "string" || opt.label.trim().length === 0) {
           errors.push(`${prefix}.options[${j}].label: must be a non-empty string`);
-        } else if (
-          opt.label === OTHER_OPTION ||
-          opt.label === EXPLAIN_OPTION ||
-          opt.label === SKIP_OPTION
-        ) {
+        } else if (isReservedLabel(opt.label)) {
           // A model label that matches a row the picker adds would shadow it.
           errors.push(
             `${prefix}.options[${j}].label: "${opt.label}" is reserved by the picker; use another label`,
@@ -143,7 +163,7 @@ function toSessionSafeQuestionResult(result: QuestionResult) {
 }
 
 function formatQuestionResult(
-  result: Pick<QuestionResult, "id" | "selectedOptions" | "customInput" | "multi">,
+  result: Pick<QuestionResult, "id" | "selectedOptions" | "customInput" | "multi" | "skipped">,
 ): string {
   return `${result.id}: ${formatSelection(result, "session")}`;
 }

@@ -376,3 +376,27 @@ describe("integration: render width safety (INT-5)", () => {
     }
   });
 });
+
+describe("integration: skip end-to-end (INT-2b)", () => {
+  it("reports a skipped question as declined, with the sentence once", async () => {
+    const h = await createHarness({
+      mode: "tui",
+      // recommended: 1 puts the cursor on "Session"; Skip is three rows below it.
+      keystrokeScripts: [[DOWN, DOWN, DOWN, ENTER]],
+    });
+    harnesses.push(h);
+
+    h.faux.setResponses([toolCallMessage(singleQuestionParams()), fauxAssistantMessage("ok")]);
+    await h.session.prompt("decide auth");
+
+    expect(h.customCallCount()).toBe(1);
+    const texts = toolResultText(h.session.sessionManager.getBranch());
+    expect(
+      texts.some((text) =>
+        text.includes(
+          "User answers:\nauth: (skipped)\n\nThe user declined to answer auth. Do not assume an answer; proceed without it.",
+        ),
+      ),
+    ).toBe(true);
+  });
+});

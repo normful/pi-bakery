@@ -45,7 +45,8 @@ interface TabsUIState {
   cancelled: boolean;
   selectedOptionIndexesByQuestion: number[][];
   noteByQuestionByOption: string[][];
-  skippedByQuestion: boolean[];
+  /** Always set by this picker; optional because a test double may omit it. */
+  skippedByQuestion?: boolean[];
 }
 
 export function formatSelectionForSubmitReview(selection: AskSelection, isMulti: boolean): string {
@@ -258,32 +259,37 @@ export async function askQuestionsWithTabs(
         const preparedQuestion = preparedQuestions[questionIndex] as PreparedQuestion;
         const optionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
         noteByQuestionByOption[questionIndex][optionIndex] = value;
-        // A note answers this question, so it is no longer a skip.
-        skippedByQuestion[questionIndex] = false;
         const trimmedNote = value.trim();
+        const isOtherRow = optionIndex === preparedQuestion.otherOptionIndex;
 
         if (preparedQuestion.multi) {
-          if (trimmedNote.length > 0) {
-            selectedOptionIndexesByQuestion[questionIndex] = addIndexToSelection(
-              selectedOptionIndexesByQuestion[questionIndex],
-              optionIndex,
-            );
-          }
-          if (optionIndex === preparedQuestion.otherOptionIndex && trimmedNote.length === 0) {
+          if (trimmedNote.length === 0) {
+            // Nothing was committed: on Other the editor stays open, elsewhere it
+            // only closes, so a pending skip still stands.
+            if (!isOtherRow) isNoteEditorOpen = false;
             rerender();
             return;
           }
+          selectedOptionIndexesByQuestion[questionIndex] = addIndexToSelection(
+            removeIndexFromSelection(
+              selectedOptionIndexesByQuestion[questionIndex],
+              preparedQuestion.explainOptionIndex,
+            ),
+            optionIndex,
+          );
+          skippedByQuestion[questionIndex] = false;
           isNoteEditorOpen = false;
           rerender();
           return;
         }
 
-        selectedOptionIndexesByQuestion[questionIndex] = [optionIndex];
-        if (optionIndex === preparedQuestion.otherOptionIndex && trimmedNote.length === 0) {
+        if (isOtherRow && trimmedNote.length === 0) {
           rerender();
           return;
         }
 
+        selectedOptionIndexesByQuestion[questionIndex] = [optionIndex];
+        skippedByQuestion[questionIndex] = false;
         isNoteEditorOpen = false;
         advanceToNextTabOrSubmit();
         rerender();
@@ -428,18 +434,29 @@ export async function askQuestionsWithTabs(
             markdownTheme,
             theme,
             editingCursorIndex: activeEditingCursorIndex,
-            styleFor: (isCursor, isSelected) => ({
-              marker: preparedQuestion.multi
-                ? `${isSelected ? "[x]" : "[ ]"} `
-                : `${isSelected ? "●" : "○"} `,
-              color: isCursor
-                ? "accent"
-                : isSelected
-                  ? "success"
-                  : optionIndex === preparedQuestion.explainOptionIndex
-                    ? "dim"
-                    : "text",
-            }),
+            styleFor: (isCursor, isSelected) => {
+              // Skip acts on the question rather than answering it, and it keeps
+              // no selection, so it carries its own marker and its own tone.
+              if (optionIndex === preparedQuestion.skipOptionIndex) {
+                const isSkipped = skippedByQuestion[questionIndex] === true;
+                return {
+                  marker: `${isSkipped ? "⊘" : "○"} `,
+                  color: isCursor ? "accent" : isSkipped ? "muted" : "dim",
+                };
+              }
+              return {
+                marker: preparedQuestion.multi
+                  ? `${isSelected ? "[x]" : "[ ]"} `
+                  : `${isSelected ? "●" : "○"} `,
+                color: isCursor
+                  ? "accent"
+                  : isSelected
+                    ? "success"
+                    : optionIndex === preparedQuestion.explainOptionIndex
+                      ? "dim"
+                      : "text",
+              };
+            },
           });
         }
 
@@ -454,7 +471,17 @@ export async function askQuestionsWithTabs(
           return;
         }
 
-        const selectAction = preparedQuestion.multi ? "toggle/select" : "select";
+        const isActionRow =
+          cursorOptionIndex === preparedQuestion.explainOptionIndex ||
+          cursorOptionIndex === preparedQuestion.skipOptionIndex;
+        const selectAction =
+          cursorOptionIndex === preparedQuestion.skipOptionIndex
+            ? "skip"
+            : cursorOptionIndex === preparedQuestion.explainOptionIndex
+              ? "explain"
+              : preparedQuestion.multi
+                ? "toggle/select"
+                : "select";
         const noteAction =
           getQuestionNote(questionIndex, cursorOptionIndex).trim().length > 0
             ? "edit note"
@@ -463,9 +490,6 @@ export async function askQuestionsWithTabs(
           keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move"),
           keyActionHint(askKeybindings, "tui.select.confirm", selectAction),
         ];
-        const isActionRow =
-          cursorOptionIndex === preparedQuestion.explainOptionIndex ||
-          cursorOptionIndex === preparedQuestion.skipOptionIndex;
         if (!isActionRow) {
           hints.push(keyActionHint(askKeybindings, "socrates.note", noteAction));
         }
@@ -604,6 +628,7 @@ export async function askQuestionsWithTabs(
               )
                 ? []
                 : [cursorOptionIndex];
+              skippedByQuestion[questionIndex] = false;
               rerender();
               return;
             }
@@ -618,6 +643,9 @@ export async function askQuestionsWithTabs(
                 cursorOptionIndex,
               );
             }
+
+            // A ticked option answers the question, so it is no longer a skip.
+            skippedByQuestion[questionIndex] = false;
 
             if (
               cursorOptionIndex === preparedQuestion.otherOptionIndex &&
@@ -639,10 +667,12 @@ export async function askQuestionsWithTabs(
             cursorOptionIndex === preparedQuestion.otherOptionIndex &&
             getQuestionNote(questionIndex, cursorOptionIndex).trim().length === 0
           ) {
+            // Opening the editor commits no answer, so a pending skip still stands.
             openNoteEditorForActiveOption();
             return;
           }
 
+          skippedByQuestion[questionIndex] = false;
           advanceToNextTabOrSubmit();
           rerender();
         }

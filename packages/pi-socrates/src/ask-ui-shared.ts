@@ -117,7 +117,7 @@ export function appendQuestionBlock(
 
 export interface OptionRowStyle {
   marker: string;
-  color: "accent" | "success" | "text" | "dim";
+  color: "accent" | "success" | "text" | "dim" | "muted";
 }
 
 export interface RenderOptionRowArgs {

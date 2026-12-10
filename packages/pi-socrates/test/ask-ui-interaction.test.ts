@@ -625,7 +625,7 @@ describe("explain row", () => {
 
         const component = await factory(tui, theme, testKeybindings(), done);
         component.render(60);
-        // rows: A(0), B(1), Other(2), Explain(3)
+        // rows: A(0), B(1), Other(2), Explain(3), Skip(4)
         component.handleInput("\u001b[B");
         component.handleInput("\u001b[B");
         component.handleInput("\u001b[B");
@@ -902,5 +902,149 @@ describe("skip row", () => {
     ]);
 
     expect(submitScreen).toContain("Complete required answers");
+  });
+});
+
+describe("skip against a committed answer", () => {
+  function scriptedUi(script: (component: any) => void): ExtensionUIContext {
+    return {
+      custom: async (factory: any) => {
+        const tui = { requestRender() {} };
+        const theme = createFakeTheme();
+        let result: any;
+        const done = (value: any) => {
+          result = value;
+        };
+        const component = await factory(tui, theme, testKeybindings(), done);
+        script(component);
+        return result;
+      },
+    } as unknown as ExtensionUIContext;
+  }
+
+  it("lets a ticked option replace a skip", async () => {
+    const ui = scriptedUi((component) => {
+      component.render(40);
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[A");
+      component.handleInput("\r");
+      component.handleInput("\u001b[C");
+      component.handleInput("\r");
+    });
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "methods",
+        question: "Pick some",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: true,
+        recommended: 0,
+      },
+    ]);
+    expect(result).toEqual({ cancelled: false, selections: [{ selectedOptions: ["A"] }] });
+  });
+
+  it("keeps the skip when an empty note commits nothing", async () => {
+    let review = "";
+
+    const ui = scriptedUi((component) => {
+      component.render(40);
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      for (let step = 0; step < 3; step++) component.handleInput("\u001b[A");
+      component.handleInput("\t");
+      component.handleInput("\r");
+      component.handleInput("\u001b[C");
+      review = component.render(40).join("\n");
+      component.handleInput("\r");
+    });
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "methods",
+        question: "Pick some",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: true,
+        recommended: 0,
+      },
+    ]);
+    expect(review).toContain("Skipped");
+    expect(review).not.toContain("Complete required answers");
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: [], skipped: true }],
+    });
+  });
+
+  it("cancels the whole call when Ctrl+C follows a skip", async () => {
+    const ui = scriptedUi((component) => {
+      component.render(40);
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      component.handleInput("\u0003");
+    });
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "methods",
+        question: "Pick some",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: true,
+        recommended: 0,
+      },
+    ]);
+    expect(result).toEqual({ cancelled: true, selections: [{ selectedOptions: [] }] });
+  });
+});
+
+describe("note submit against an explain request", () => {
+  it("lets a noted option replace the explain request", async () => {
+    let review = "";
+
+    const ui = {
+      custom: async (factory: any) => {
+        const tui = { requestRender() {} };
+        const theme = createFakeTheme();
+        let result: any;
+        const done = (value: any) => {
+          result = value;
+        };
+        const component = await factory(tui, theme, testKeybindings(), done);
+        component.render(40);
+        // rows: A(0), B(1), Other(2), Explain(3), Skip(4)
+        for (let step = 0; step < 3; step++) component.handleInput("\u001b[B");
+        component.handleInput("\r");
+        for (let step = 0; step < 3; step++) component.handleInput("\u001b[A");
+        component.handleInput("\t");
+        for (const char of "memo") component.handleInput(char);
+        component.handleInput("\r");
+        component.handleInput("\u001b[C");
+        review = component.render(40).join("\n");
+        component.handleInput("\r");
+        return result;
+      },
+    } as unknown as ExtensionUIContext;
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "methods",
+        question: "Pick some",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: true,
+        recommended: 0,
+      },
+    ]);
+
+    expect(review).toContain("A - memo");
+    expect(review).not.toContain("asked for an explanation");
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: ["A - memo"] }],
+    });
   });
 });

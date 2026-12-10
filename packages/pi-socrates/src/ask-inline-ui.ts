@@ -168,9 +168,15 @@ export async function askSingleQuestionWithInlineNote(
         } else {
           const noteAction =
             getTrimmedNoteForOption(cursorOptionIndex).length > 0 ? "edit note" : "add note";
+          const confirmAction =
+            selectableOptionLabels[cursorOptionIndex] === SKIP_OPTION
+              ? "skip"
+              : selectableOptionLabels[cursorOptionIndex] === EXPLAIN_OPTION
+                ? "explain"
+                : "submit";
           const hints = [
             keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move"),
-            keyActionHint(askKeybindings, "tui.select.confirm", "submit"),
+            keyActionHint(askKeybindings, "tui.select.confirm", confirmAction),
           ];
           if (!isActionRow(cursorOptionIndex)) {
             hints.push(keyActionHint(askKeybindings, "socrates.note", noteAction));
