@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The footer's left side shows the wall-clock time of the last LLM response, so a chat left idle for hours reads as stale at a glance. A response that arrived on an earlier day carries its date, and the clock is seeded from the transcript when a session is resumed. The footer schedules a single repaint at the next local midnight, so the date appears without waiting for a keystroke.
+
 ## [0.3.4] - 2026-12-08
 
 Cross-checked against the Pi 1.8.0 host APIs.

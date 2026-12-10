@@ -78,3 +78,57 @@ export function createElapsedTimer(options: ElapsedTimerOptions): ElapsedTimer {
     },
   };
 }
+
+export interface MidnightRepaintOptions {
+  /** Repaint the footer, so a response clock that just crossed midnight gains its date. */
+  requestRender(): void;
+}
+
+export interface MidnightRepaint {
+  /** Schedule the next rollover. Repeated calls do not stack timers. */
+  start(): void;
+  stop(): void;
+}
+
+/**
+ * Milliseconds from `now` to the next local midnight. `setHours(24, 0, 0, 0)` rolls
+ * to tomorrow at 00:00 in local time, so month ends and DST shifts need no arithmetic.
+ */
+export function msUntilNextLocalMidnight(now: number): number {
+  const next = new Date(now);
+  next.setHours(24, 0, 0, 0);
+  // A backwards clock jump must not turn this into a spin.
+  return Math.max(1_000, next.getTime() - now);
+}
+
+/**
+ * One frame per day. Without it, a footer showing `22:12` keeps that shape past
+ * midnight — no idle render loop exists to notice the day changed — until a
+ * keystroke happens to repaint it.
+ */
+export function createMidnightRepaint(options: MidnightRepaintOptions): MidnightRepaint {
+  let handle: ReturnType<typeof setTimeout> | null = null;
+
+  const stop = () => {
+    if (handle !== null) {
+      clearTimeout(handle);
+      handle = null;
+    }
+  };
+
+  function schedule(): void {
+    handle = setTimeout(() => {
+      handle = null;
+      options.requestRender();
+      schedule();
+    }, msUntilNextLocalMidnight(Date.now()));
+    handle.unref?.();
+  }
+
+  return {
+    start() {
+      if (handle === null) schedule();
+    },
+    stop,
+  };
+}

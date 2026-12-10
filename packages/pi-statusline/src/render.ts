@@ -3,6 +3,7 @@ import { rgbColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui"
 import { pickCwdColor } from "./color.js";
 import {
   colorModelId,
+  formatClock,
   formatCwdForDisplay,
   formatDuration,
   formatMetric,
@@ -54,7 +55,11 @@ export function renderAboveEditorWidget(width: number, theme: Theme, stats: Stat
   return [` ${truncateToWidth(line1, width - 1)}`, ` ${truncateToWidth(model, width - 1)}`];
 }
 
-export function renderContextInfo(theme: Theme, stats: Stats): string[] {
+export function renderContextInfo(
+  theme: Theme,
+  stats: Stats,
+  nowMs: number = Date.now(),
+): string[] {
   const parts: string[] = [];
 
   // Context % (leftmost) — tighter bands, emoji + color
@@ -101,6 +106,11 @@ export function renderContextInfo(theme: Theme, stats: Stats): string[] {
     parts.push(theme.fg("syntaxOperator", `⏱ ${formatDuration(stats.liveElapsed)}`));
   }
 
+  // Age of the conversation itself: when the last LLM response arrived.
+  if (stats.lastResponseAt != null) {
+    parts.push(theme.fg("dim", formatClock(stats.lastResponseAt, nowMs)));
+  }
+
   return parts;
 }
 
@@ -136,8 +146,8 @@ export function renderLastTurnMetrics(theme: Theme, avgs: LastTurnAverages): str
   return [metricParts.join(" ")];
 }
 
-export function buildFooterLeft(theme: Theme, stats: Stats): string {
-  const parts: string[] = [...renderContextInfo(theme, stats)];
+export function buildFooterLeft(theme: Theme, stats: Stats, nowMs: number = Date.now()): string {
+  const parts: string[] = [...renderContextInfo(theme, stats, nowMs)];
 
   return parts.length > 0 ? ` ${parts.join(" ")}` : "";
 }
@@ -211,10 +221,11 @@ export function renderFooter(
   stats: Stats,
   metricParts: string[],
   statuses: readonly (readonly [string, string])[] = [],
+  nowMs: number = Date.now(),
 ): string[] {
   const line = layoutFooterLine(
     width,
-    buildFooterLeft(theme, stats),
+    buildFooterLeft(theme, stats, nowMs),
     buildFooterRight(theme, stats, metricParts),
   );
   const statusLine = renderStatusLine(width, theme, statuses);
