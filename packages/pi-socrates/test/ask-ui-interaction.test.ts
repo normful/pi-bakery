@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import type { AskQuestion } from "../src/ask-logic.js";
+import { EXPLAIN_OPTION, type AskQuestion } from "../src/ask-logic.js";
+import { DEFAULT_EXPLAIN_PROMPT } from "../src/ask-config.js";
 import { askSingleQuestionWithInlineNote } from "../src/ask-inline-ui.js";
 import { askQuestionsWithTabs, formatSelectionForSubmitReview } from "../src/ask-tabs-ui.js";
 import { testKeybindings } from "./support/keybindings.js";
@@ -606,5 +607,173 @@ describe("formatSelectionForSubmitReview branch coverage", () => {
 
   it("returns not answered when nothing is selected", () => {
     expect(formatSelectionForSubmitReview({ selectedOptions: [] }, false)).toBe("(not answered)");
+  });
+});
+
+describe("explain row", () => {
+  it("sends the prompt instead of an answer and takes no note", async () => {
+    let atExplainRow = "";
+
+    const ui = {
+      custom: async (factory: any) => {
+        const tui = { requestRender() {} };
+        const theme = createFakeTheme();
+        let result: any;
+        const done = (value: any) => {
+          result = value;
+        };
+
+        const component = await factory(tui, theme, testKeybindings(), done);
+        component.render(60);
+        // rows: A(0), B(1), Other(2), Explain(3)
+        component.handleInput("\u001b[B");
+        component.handleInput("\u001b[B");
+        component.handleInput("\u001b[B");
+        component.handleInput("\t");
+        atExplainRow = component.render(60).join("\n");
+        component.handleInput("\r");
+        return result;
+      },
+    } as unknown as ExtensionUIContext;
+
+    const result = await askSingleQuestionWithInlineNote(
+      ui,
+      singleQuestion({ id: "why", question: "Pick", options: [{ label: "A" }, { label: "B" }] }),
+    );
+
+    expect(atExplainRow).toContain(EXPLAIN_OPTION);
+    expect(atExplainRow).not.toContain("Typing note inline");
+    expect(atExplainRow).not.toContain("add note");
+    expect(result).toEqual({ selectedOptions: [], customInput: DEFAULT_EXPLAIN_PROMPT });
+  });
+
+  it("counts as answered and reviews as an explain request", async () => {
+    let review = "";
+
+    const ui = {
+      custom: async (factory: any) => {
+        const tui = { requestRender() {} };
+        const theme = createFakeTheme();
+        let result: any;
+        const done = (value: any) => {
+          result = value;
+        };
+
+        const component = await factory(tui, theme, testKeybindings(), done);
+        component.render(60);
+        component.handleInput("\u001b[B");
+        component.handleInput("\u001b[B");
+        component.handleInput("\u001b[B");
+        // Single-select confirm advances straight to the review tab.
+        component.handleInput("\r");
+        review = component.render(60).join("\n");
+        component.handleInput("\r");
+        return result;
+      },
+    } as unknown as ExtensionUIContext;
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "why",
+        question: "Pick",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: false,
+        recommended: 0,
+      },
+    ]);
+
+    expect(review).toContain("Review answers");
+    expect(review).toContain("(asked for an explanation)");
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: [], customInput: DEFAULT_EXPLAIN_PROMPT }],
+    });
+  });
+
+  it("is exclusive of ticked options in a multi-select question", async () => {
+    const ui = {
+      custom: async (factory: any) => {
+        const tui = { requestRender() {} };
+        const theme = createFakeTheme();
+        let result: any;
+        const done = (value: any) => {
+          result = value;
+        };
+
+        const component = await factory(tui, theme, testKeybindings(), done);
+        component.render(40);
+        component.handleInput("\r");
+        // Explain clears the ticked option ...
+        component.handleInput("\u001b[B");
+        component.handleInput("\u001b[B");
+        component.handleInput("\u001b[B");
+        component.handleInput("\r");
+        // ... and ticking the option again clears explain.
+        component.handleInput("\u001b[A");
+        component.handleInput("\u001b[A");
+        component.handleInput("\u001b[A");
+        component.handleInput("\r");
+        component.handleInput("\u001b[C");
+        component.handleInput("\r");
+        return result;
+      },
+    } as unknown as ExtensionUIContext;
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "methods",
+        question: "Pick some",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: true,
+        recommended: 0,
+      },
+    ]);
+
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: ["A"] }],
+    });
+  });
+
+  it("submits a multi-select explain request with nothing selected", async () => {
+    const ui = {
+      custom: async (factory: any) => {
+        const tui = { requestRender() {} };
+        const theme = createFakeTheme();
+        let result: any;
+        const done = (value: any) => {
+          result = value;
+        };
+
+        const component = await factory(tui, theme, testKeybindings(), done);
+        component.render(40);
+        component.handleInput("\r");
+        component.handleInput("\u001b[B");
+        component.handleInput("\u001b[B");
+        component.handleInput("\u001b[B");
+        component.handleInput("\r");
+        component.handleInput("\u001b[C");
+        component.handleInput("\r");
+        return result;
+      },
+    } as unknown as ExtensionUIContext;
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "methods",
+        question: "Pick some",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: true,
+        recommended: 0,
+      },
+    ]);
+
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: [], customInput: DEFAULT_EXPLAIN_PROMPT }],
+    });
   });
 });
