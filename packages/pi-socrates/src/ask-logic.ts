@@ -1,4 +1,5 @@
 export const OTHER_OPTION = "Other (type your own)";
+export const EXPLAIN_OPTION = "Explain this question";
 export const RECOMMENDED_LABEL_SUFFIX = " (Recommended)";
 
 export interface AskOption {
@@ -106,6 +107,11 @@ export function buildSingleSelectionResult(
   }
 
   return { selectedOptions: [selectedOptionLabel] };
+}
+
+/** The explain row sends no selection: its prompt is the whole answer. */
+export function buildExplainSelection(explainPrompt: string): AskSelection {
+  return { selectedOptions: [], customInput: explainPrompt };
 }
 
 export function buildMultiSelectionResult(

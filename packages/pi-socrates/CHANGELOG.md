@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Every question offers an `Explain this question` row. Picking it returns a request for a first-principles explanation and a re-ask instead of an answer; answers already given to the other questions are kept.
+- `~/.pi/agent/pi-socrates.json` replaces that request with `explainPrompt`; a trusted project's `.pi/pi-socrates.json` overrides it per key.
+
+### Fixed
+
+- An option labelled `Other (type your own)` or `Explain this question` is rejected with a clear message; such a label shadowed the picker's own row.
+
 ## [1.0.0] - 2026-12-08
 
 ### Breaking Changes

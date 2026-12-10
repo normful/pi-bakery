@@ -1,12 +1,15 @@
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import {
+  EXPLAIN_OPTION,
   OTHER_OPTION,
+  buildExplainSelection,
   buildSingleSelectionResult,
   isRecommendedOption,
   type AskQuestion,
   type AskSelection,
 } from "./ask-logic.js";
+import { DEFAULT_EXPLAIN_PROMPT } from "./ask-config.js";
 import { keyActionHint, keyPairHint } from "./ask-key-hints.js";
 import { createAskKeybindings } from "./ask-keybindings.js";
 import type { AskUiOptions } from "./ask-ui-options.js";
@@ -34,7 +37,9 @@ export async function askSingleQuestionWithInlineNote(
   options: AskUiOptions = {},
 ): Promise<AskSelection> {
   const optionLabels = questionInput.options.map((option) => option.label);
-  const selectableOptionLabels = [...optionLabels, OTHER_OPTION];
+  const selectableOptionLabels = [...optionLabels, OTHER_OPTION, EXPLAIN_OPTION];
+  const explainOptionIndex = selectableOptionLabels.length - 1;
+  const explainPrompt = options.explainPrompt ?? DEFAULT_EXPLAIN_PROMPT;
   const recommendedIndex = questionInput.recommended;
   const initialCursorIndex = clampOptionIndex(recommendedIndex, optionLabels.length);
 
@@ -139,7 +144,7 @@ export async function askSingleQuestionWithInlineNote(
             editingCursorIndex: activeEditingCursorIndex,
             styleFor: (isCursor) => ({
               marker: `${isCursor ? "●" : "○"} `,
-              color: isCursor ? "accent" : "text",
+              color: isCursor ? "accent" : optionIndex === explainOptionIndex ? "dim" : "text",
             }),
           });
         }
@@ -156,12 +161,16 @@ export async function askSingleQuestionWithInlineNote(
         } else {
           const noteAction =
             getTrimmedNoteForOption(cursorOptionIndex).length > 0 ? "edit note" : "add note";
-          addLine(
-            theme.fg(
-              "customMessageLabel",
-              ` ${keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move")} • ${keyActionHint(askKeybindings, "tui.select.confirm", "submit")} • ${keyActionHint(askKeybindings, "socrates.note", noteAction)} • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
-            ),
-          );
+          const hints = [
+            keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move"),
+            keyActionHint(askKeybindings, "tui.select.confirm", "submit"),
+          ];
+          // The explain row is an action, not an answer: it takes no note.
+          if (selectableOptionLabels[cursorOptionIndex] !== EXPLAIN_OPTION) {
+            hints.push(keyActionHint(askKeybindings, "socrates.note", noteAction));
+          }
+          hints.push(keyActionHint(askKeybindings, "socrates.cancel", "cancel"));
+          addLine(theme.fg("customMessageLabel", ` ${hints.join(" • ")}`));
         }
 
         addLine(theme.fg("accent", "─".repeat(width)));
@@ -198,6 +207,7 @@ export async function askSingleQuestionWithInlineNote(
         }
 
         if (askKeybindings.matches(data, "socrates.note")) {
+          if (selectableOptionLabels[cursorOptionIndex] === EXPLAIN_OPTION) return;
           isNoteEditorOpen = true;
           loadCurrentNoteIntoEditor();
           rerender();
@@ -206,6 +216,12 @@ export async function askSingleQuestionWithInlineNote(
 
         if (askKeybindings.matches(data, "tui.select.confirm")) {
           const selectedOptionLabel = selectableOptionLabels[cursorOptionIndex];
+
+          if (selectedOptionLabel === EXPLAIN_OPTION) {
+            submitCurrentSelection(EXPLAIN_OPTION, "");
+            return;
+          }
+
           const trimmedNote = getTrimmedNoteForOption(cursorOptionIndex);
 
           if (selectedOptionLabel === OTHER_OPTION && !trimmedNote) {
@@ -236,6 +252,10 @@ export async function askSingleQuestionWithInlineNote(
 
   if (result.cancelled || !result.selectedOption) {
     return { selectedOptions: [] };
+  }
+
+  if (result.selectedOption === EXPLAIN_OPTION) {
+    return buildExplainSelection(explainPrompt);
   }
 
   return buildSingleSelectionResult(result.selectedOption, result.note);

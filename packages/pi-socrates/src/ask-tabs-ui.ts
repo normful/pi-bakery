@@ -1,7 +1,9 @@
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import {
+  EXPLAIN_OPTION,
   OTHER_OPTION,
+  buildExplainSelection,
   buildMultiSelectionResult,
   buildSingleSelectionResult,
   formatSelection,
@@ -9,6 +11,7 @@ import {
   type AskQuestion,
   type AskSelection,
 } from "./ask-logic.js";
+import { DEFAULT_EXPLAIN_PROMPT } from "./ask-config.js";
 import { keyActionHint, keyPairHint } from "./ask-key-hints.js";
 import { createAskKeybindings } from "./ask-keybindings.js";
 import type { AskUiOptions } from "./ask-ui-options.js";
@@ -32,6 +35,7 @@ interface PreparedQuestion {
   multi: boolean;
   recommendedIndex: number;
   otherOptionIndex: number;
+  explainOptionIndex: number;
 }
 
 interface TabsUIState {
@@ -53,9 +57,15 @@ function buildSelectionForQuestion(
   question: PreparedQuestion,
   selectedOptionIndexes: number[],
   noteByOptionIndex: string[],
+  explainPrompt: string,
 ): AskSelection {
   if (selectedOptionIndexes.length === 0) {
     return { selectedOptions: [] };
+  }
+
+  // Explain is exclusive, so a selection holding it answers nothing else.
+  if (selectedOptionIndexes.includes(question.explainOptionIndex)) {
+    return buildExplainSelection(explainPrompt);
   }
 
   if (question.multi) {
@@ -79,6 +89,7 @@ function isQuestionSelectionValid(
   noteByOptionIndex: string[],
 ): boolean {
   if (selectedOptionIndexes.length === 0) return false;
+  if (selectedOptionIndexes.includes(question.explainOptionIndex)) return true;
   if (!selectedOptionIndexes.includes(question.otherOptionIndex)) return true;
   const otherNote = noteByOptionIndex[question.otherOptionIndex]?.trim() ?? "";
   return otherNote.length > 0;
@@ -110,8 +121,13 @@ export async function askQuestionsWithTabs(
   questions: AskQuestion[],
   options: AskUiOptions = {},
 ): Promise<{ cancelled: boolean; selections: AskSelection[] }> {
+  const explainPrompt = options.explainPrompt ?? DEFAULT_EXPLAIN_PROMPT;
   const preparedQuestions: PreparedQuestion[] = questions.map((question, questionIndex) => {
-    const optionLabels = [...question.options.map((option) => option.label), OTHER_OPTION];
+    const optionLabels = [
+      ...question.options.map((option) => option.label),
+      OTHER_OPTION,
+      EXPLAIN_OPTION,
+    ];
     return {
       question: question.question,
       markdownCtx: question.markdownCtx,
@@ -119,7 +135,8 @@ export async function askQuestionsWithTabs(
       tabLabel: normalizeTabLabel(question.id, `Q${questionIndex + 1}`),
       multi: question.multi === true,
       recommendedIndex: question.recommended,
-      otherOptionIndex: optionLabels.length - 1,
+      otherOptionIndex: optionLabels.length - 2,
+      explainOptionIndex: optionLabels.length - 1,
     };
   });
 
@@ -187,8 +204,11 @@ export async function askQuestionsWithTabs(
         const questionIndex = getActiveQuestionIndex();
         if (questionIndex == null) return;
 
-        isNoteEditorOpen = true;
         const optionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
+        // The explain row is an action, not an answer: it takes no note.
+        if (optionIndex === preparedQuestions[questionIndex]?.explainOptionIndex) return;
+
+        isNoteEditorOpen = true;
         noteEditor.setText(getQuestionNote(questionIndex, optionIndex));
         rerender();
       };
@@ -280,8 +300,13 @@ export async function askQuestionsWithTabs(
             preparedQuestion,
             selectedOptionIndexesByQuestion[questionIndex],
             noteByQuestionByOption[questionIndex],
+            explainPrompt,
           );
-          const value = formatSelectionForSubmitReview(selection, preparedQuestion.multi);
+          const value = (selectedOptionIndexesByQuestion[questionIndex] as number[]).includes(
+            preparedQuestion.explainOptionIndex,
+          )
+            ? "(asked for an explanation)"
+            : formatSelectionForSubmitReview(selection, preparedQuestion.multi);
           const isValid = isQuestionSelectionValid(
             preparedQuestion,
             selectedOptionIndexesByQuestion[questionIndex],
@@ -362,7 +387,13 @@ export async function askQuestionsWithTabs(
               marker: preparedQuestion.multi
                 ? `${isSelected ? "[x]" : "[ ]"} `
                 : `${isSelected ? "●" : "○"} `,
-              color: isCursor ? "accent" : isSelected ? "success" : "text",
+              color: isCursor
+                ? "accent"
+                : isSelected
+                  ? "success"
+                  : optionIndex === preparedQuestion.explainOptionIndex
+                    ? "dim"
+                    : "text",
             }),
           });
         }
@@ -383,12 +414,19 @@ export async function askQuestionsWithTabs(
           getQuestionNote(questionIndex, cursorOptionIndex).trim().length > 0
             ? "edit note"
             : "add note";
-        addLine(
-          theme.fg(
-            "customMessageLabel",
-            ` ${keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move")} • ${keyActionHint(askKeybindings, "tui.select.confirm", selectAction)} • ${keyActionHint(askKeybindings, "socrates.note", noteAction)} • ${keyPairHint(askKeybindings, "socrates.tab.previous", "socrates.tab.next", "switch tabs")} • ${keyActionHint(askKeybindings, "socrates.cancel", "cancel")}`,
-          ),
+        const hints = [
+          keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move"),
+          keyActionHint(askKeybindings, "tui.select.confirm", selectAction),
+        ];
+        // The explain row is an action, not an answer: it takes no note.
+        if (cursorOptionIndex !== preparedQuestion.explainOptionIndex) {
+          hints.push(keyActionHint(askKeybindings, "socrates.note", noteAction));
+        }
+        hints.push(
+          keyPairHint(askKeybindings, "socrates.tab.previous", "socrates.tab.next", "switch tabs"),
+          keyActionHint(askKeybindings, "socrates.cancel", "cancel"),
         );
+        addLine(theme.fg("customMessageLabel", ` ${hints.join(" • ")}`));
       };
 
       const render = (width: number): string[] => {
@@ -496,6 +534,16 @@ export async function askQuestionsWithTabs(
 
           if (preparedQuestion.multi) {
             const currentlySelected = selectedOptionIndexesByQuestion[questionIndex];
+            if (cursorOptionIndex === preparedQuestion.explainOptionIndex) {
+              // Explain excludes ticked options: it toggles the whole answer.
+              selectedOptionIndexesByQuestion[questionIndex] = currentlySelected.includes(
+                cursorOptionIndex,
+              )
+                ? []
+                : [cursorOptionIndex];
+              rerender();
+              return;
+            }
             if (currentlySelected.includes(cursorOptionIndex)) {
               selectedOptionIndexesByQuestion[questionIndex] = removeIndexFromSelection(
                 currentlySelected,
@@ -503,7 +551,7 @@ export async function askQuestionsWithTabs(
               );
             } else {
               selectedOptionIndexesByQuestion[questionIndex] = addIndexToSelection(
-                currentlySelected,
+                removeIndexFromSelection(currentlySelected, preparedQuestion.explainOptionIndex),
                 cursorOptionIndex,
               );
             }
@@ -565,6 +613,7 @@ export async function askQuestionsWithTabs(
       result.selectedOptionIndexesByQuestion[questionIndex] ?? [],
       result.noteByQuestionByOption[questionIndex] ??
         Array(preparedQuestion.options.length).fill(""),
+      explainPrompt,
     ),
   );
 

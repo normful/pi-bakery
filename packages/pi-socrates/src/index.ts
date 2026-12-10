@@ -1,11 +1,18 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import {
   blockedStatusForQuestion,
   blockedStatusForQuestionCount,
   type AskBlockedStatus,
 } from "./ask-blocked.js";
-import { formatSelection, type AskQuestion, type QuestionResult } from "./ask-logic.js";
+import { loadConfig } from "./ask-config.js";
+import {
+  EXPLAIN_OPTION,
+  OTHER_OPTION,
+  formatSelection,
+  type AskQuestion,
+  type QuestionResult,
+} from "./ask-logic.js";
 import { sanitizeForInlineDisplay } from "./ask-inline-note.js";
 import { askSingleQuestionWithInlineNote } from "./ask-inline-ui.js";
 import { renderAskCall, renderAskResult, type AskDetails } from "./ask-render.js";
@@ -75,6 +82,11 @@ function validateQuestions(questions: AskParams["questions"]): string[] {
         const opt = q.options[j];
         if (!opt || typeof opt.label !== "string" || opt.label.trim().length === 0) {
           errors.push(`${prefix}.options[${j}].label: must be a non-empty string`);
+        } else if (opt.label === OTHER_OPTION || opt.label === EXPLAIN_OPTION) {
+          // A model label that matches a row the picker adds would shadow it.
+          errors.push(
+            `${prefix}.options[${j}].label: "${opt.label}" is reserved by the picker; use another label`,
+          );
         }
       }
 
@@ -133,6 +145,17 @@ function buildAskSessionContent(results: QuestionResult[]): string {
   const safeResults = results.map(toSessionSafeQuestionResult);
   const summaryLines = safeResults.map(formatQuestionResult).join("\n");
   return `User answers:\n${summaryLines}`;
+}
+
+const reportedConfigWarnings = new Set<string>();
+
+/** Report each config problem once per process rather than once per tool call. */
+function reportConfigWarnings(ctx: { ui: ExtensionUIContext }, warnings: string[]): void {
+  for (const warning of warnings) {
+    if (reportedConfigWarnings.has(warning)) continue;
+    reportedConfigWarnings.add(warning);
+    ctx.ui.notify(warning, "warning");
+  }
 }
 
 const ASK_TOOL_NAME = "socrates";
@@ -216,16 +239,26 @@ export default function askExtension(pi: ExtensionAPI) {
 
       const questions: AskQuestion[] = params.questions;
       const blocked = blockedStatusFor(questions);
+      const loadedConfig = loadConfig({
+        cwd: ctx.cwd,
+        trusted: ctx.isProjectTrusted?.(),
+      });
+      reportConfigWarnings(ctx, loadedConfig.warnings);
+      const uiOptions = {
+        signal,
+        blocked,
+        explainPrompt: loadedConfig.config.explainPrompt,
+      };
 
       tellHerdrWeHaveAQuestion(pi);
       try {
         if (questions.length === 1) {
           const q = questions[0] as AskQuestion;
           const selection = q.multi
-            ? ((await askQuestionsWithTabs(ctx.ui, [q], { signal, blocked })).selections[0] ?? {
+            ? ((await askQuestionsWithTabs(ctx.ui, [q], uiOptions)).selections[0] ?? {
                 selectedOptions: [],
               })
-            : await askSingleQuestionWithInlineNote(ctx.ui, q, { signal, blocked });
+            : await askSingleQuestionWithInlineNote(ctx.ui, q, uiOptions);
           const result = toQuestionResult(q, selection);
           return {
             content: [{ type: "text", text: buildAskSessionContent([result]) }],
@@ -235,7 +268,7 @@ export default function askExtension(pi: ExtensionAPI) {
           };
         }
 
-        const tabResult = await askQuestionsWithTabs(ctx.ui, questions, { signal, blocked });
+        const tabResult = await askQuestionsWithTabs(ctx.ui, questions, uiOptions);
         const results = questions.map((q, i) =>
           toQuestionResult(q, tabResult.selections[i] ?? { selectedOptions: [] }),
         );

@@ -22,6 +22,8 @@ One question shows a quick picker. Multiple questions show tabs with a Submit ta
 
 Pi's suggestion is marked `★` and `(Recommended)`. Pick any option, or pick `Other` to type your own answer. Notes attach to any option.
 
+Every question also offers `Explain this question`, which sends a request for a first-principles explanation and a re-ask instead of an answer.
+
 While the picker waits, terminals that implement [program status](https://www.superlogical.com/rex/docs/build/program-status) show Pi as blocked on the question.
 
 ## Keyboard shortcuts
@@ -37,6 +39,18 @@ While the picker waits, terminals that implement [program status](https://www.su
 | Select, toggle, or submit  | `Enter`          | `tui.select.confirm`                          |
 
 Rebind any of them in `~/.pi/agent/keybindings.json`.
+
+## Configuration
+
+`Explain this question` sends a fixed request. Override its text in `~/.pi/agent/pi-socrates.json`:
+
+```json
+{
+  "explainPrompt": "Explain this question from first principles, then ask me again with more markdownCtx."
+}
+```
+
+A trusted project's `.pi/pi-socrates.json` overrides it per key.
 
 ## Credits
 

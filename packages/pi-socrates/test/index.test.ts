@@ -1,13 +1,45 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ExtensionAPI,
   ExtensionUIContext,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { OTHER_OPTION } from "../src/ask-logic.js";
+import { CONFIG_FILENAME, DEFAULT_EXPLAIN_PROMPT } from "../src/ask-config.js";
+import { EXPLAIN_OPTION, OTHER_OPTION } from "../src/ask-logic.js";
 import askExtension from "../src/index.js";
 
 type AskTool = ToolDefinition<any, any>;
+
+let agentDir = "";
+
+beforeEach(() => {
+  // Pin the agent directory so a developer's real pi-socrates.json never leaks in.
+  agentDir = mkdtempSync(join(tmpdir(), "pi-socrates-agent-"));
+  vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+function singleQuestionParams(over: Record<string, unknown> = {}) {
+  return {
+    questions: [
+      {
+        id: "auth",
+        question: "Which auth?",
+        markdownCtx: "",
+        options: [{ label: "JWT" }, { label: "Session" }],
+        multi: false,
+        recommended: 0,
+        ...over,
+      },
+    ],
+  };
+}
 
 function createAskTool(events?: { emit: (channel: string, data: unknown) => void }): AskTool {
   let registered: AskTool | undefined;
@@ -644,6 +676,20 @@ describe("ask extension tool", () => {
     ]);
   });
 
+  it("rejects a label the picker reserves for its own rows", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-reserved",
+      singleQuestionParams({ options: [{ label: "Explain this question" }] }),
+      undefined,
+      undefined,
+      { mode: "tui", hasUI: true, ui: uiWithCustomQueue([]) } as any,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(getTextContent(result)).toContain("reserved by the picker");
+  });
+
   it("returns isError when a recommended index is out of range", async () => {
     const tool = createAskTool();
     const result = await tool.execute(
@@ -744,5 +790,106 @@ describe("ask extension tool", () => {
       ["herdr:blocked", { active: true, label: "socrates" }],
       ["herdr:blocked", { active: false, label: "socrates" }],
     ]);
+  });
+});
+
+describe("explain option", () => {
+  it("returns the explain prompt as the question's answer", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-explain",
+      singleQuestionParams(),
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([{ cancelled: false, selectedOption: EXPLAIN_OPTION, note: "" }]),
+      } as any,
+    );
+
+    expect(getTextContent(result)).toBe(`User answers:\nauth: "${DEFAULT_EXPLAIN_PROMPT}"`);
+    expect(result.details?.results).toEqual([
+      {
+        id: "auth",
+        question: "Which auth?",
+        options: ["JWT", "Session"],
+        multi: false,
+        selectedOptions: [],
+        customInput: DEFAULT_EXPLAIN_PROMPT,
+      },
+    ]);
+  });
+
+  it("uses the prompt configured in the agent directory", async () => {
+    writeFileSync(
+      join(agentDir, CONFIG_FILENAME),
+      JSON.stringify({ explainPrompt: "Explain it plainly, then ask again." }),
+    );
+
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-explain-config",
+      singleQuestionParams(),
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([{ cancelled: false, selectedOption: EXPLAIN_OPTION, note: "" }]),
+      } as any,
+    );
+
+    expect(result.details?.results?.[0]?.customInput).toBe("Explain it plainly, then ask again.");
+  });
+
+  it("keeps the answers given to the other questions in the tabbed flow", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-explain-tabs",
+      {
+        questions: [
+          {
+            id: "auth",
+            question: "Which auth?",
+            markdownCtx: "",
+            options: [{ label: "JWT" }, { label: "Session" }],
+            multi: false,
+            recommended: 0,
+          },
+          {
+            id: "cache",
+            question: "Which cache?",
+            markdownCtx: "",
+            options: [{ label: "Redis" }, { label: "None" }],
+            multi: false,
+            recommended: 0,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([
+          {
+            cancelled: false,
+            // index 3 is the explain row for a two-option question
+            selectedOptionIndexesByQuestion: [[3], [0]],
+            noteByQuestionByOption: [
+              ["", "", "", ""],
+              ["", "", "", ""],
+            ],
+          },
+        ]),
+      } as any,
+    );
+
+    expect(getTextContent(result)).toBe(
+      `User answers:\nauth: "${DEFAULT_EXPLAIN_PROMPT}"\ncache: Redis`,
+    );
+    expect(result.details?.results?.[0]?.customInput).toBe(DEFAULT_EXPLAIN_PROMPT);
+    expect(result.details?.results?.[1]?.selectedOptions).toEqual(["Redis"]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   OTHER_OPTION,
+  buildExplainSelection,
   buildMultiSelectionResult,
   buildSingleSelectionResult,
   isRecommendedOption,
@@ -56,6 +57,15 @@ describe("buildSingleSelectionResult", () => {
     expect(buildSingleSelectionResult(OTHER_OPTION, "custom auth flow")).toEqual({
       selectedOptions: [],
       customInput: "custom auth flow",
+    });
+  });
+});
+
+describe("buildExplainSelection", () => {
+  it("sends the prompt as the answer with nothing selected", () => {
+    expect(buildExplainSelection("explain it again")).toEqual({
+      selectedOptions: [],
+      customInput: "explain it again",
     });
   });
 });
