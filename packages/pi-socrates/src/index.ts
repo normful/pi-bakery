@@ -9,8 +9,10 @@ import { loadConfig } from "./ask-config.js";
 import {
   EXPLAIN_OPTION,
   OTHER_OPTION,
+  SKIP_OPTION,
   formatSelection,
   type AskQuestion,
+  type AskSelection,
   type QuestionResult,
 } from "./ask-logic.js";
 import { sanitizeForInlineDisplay } from "./ask-inline-note.js";
@@ -33,7 +35,7 @@ const QuestionItemSchema = Type.Object({
     description: "Context alongside question. Supports Markdown",
   }),
   options: Type.Array(OptionItemSchema, {
-    description: "Choices for user (DO NOT include Other)",
+    description: "Choices for user (do not add Other, Explain or Skip)",
     minItems: 1,
   }),
   multi: Type.Boolean({
@@ -82,7 +84,11 @@ function validateQuestions(questions: AskParams["questions"]): string[] {
         const opt = q.options[j];
         if (!opt || typeof opt.label !== "string" || opt.label.trim().length === 0) {
           errors.push(`${prefix}.options[${j}].label: must be a non-empty string`);
-        } else if (opt.label === OTHER_OPTION || opt.label === EXPLAIN_OPTION) {
+        } else if (
+          opt.label === OTHER_OPTION ||
+          opt.label === EXPLAIN_OPTION ||
+          opt.label === SKIP_OPTION
+        ) {
           // A model label that matches a row the picker adds would shadow it.
           errors.push(
             `${prefix}.options[${j}].label: "${opt.label}" is reserved by the picker; use another label`,
@@ -132,6 +138,7 @@ function toSessionSafeQuestionResult(result: QuestionResult) {
     multi: result.multi,
     selectedOptions,
     customInput: customInput && customInput.length > 0 ? customInput : undefined,
+    skipped: result.skipped === true ? true : undefined,
   };
 }
 
@@ -144,7 +151,16 @@ function formatQuestionResult(
 function buildAskSessionContent(results: QuestionResult[]): string {
   const safeResults = results.map(toSessionSafeQuestionResult);
   const summaryLines = safeResults.map(formatQuestionResult).join("\n");
-  return `User answers:\n${summaryLines}`;
+  const body = `User answers:\n${summaryLines}`;
+
+  const skippedIds = safeResults
+    .filter((result) => result.skipped === true)
+    .map((result) => result.id);
+  if (skippedIds.length === 0) return body;
+
+  // Only a skipping call carries this, so it costs nothing on the common path.
+  const pronoun = skippedIds.length === 1 ? "it" : "them";
+  return `${body}\n\nThe user declined to answer ${skippedIds.join(", ")}. Do not assume an answer; proceed without ${pronoun}.`;
 }
 
 const reportedConfigWarnings = new Set<string>();
@@ -171,7 +187,7 @@ function tellHerdrWeAreDone(pi: ExtensionAPI) {
 
 function toQuestionResult(
   q: AskParams["questions"][number],
-  selection: { selectedOptions: string[]; customInput?: string },
+  selection: AskSelection,
 ): QuestionResult {
   return {
     id: q.id,
@@ -180,6 +196,7 @@ function toQuestionResult(
     multi: q.multi,
     selectedOptions: selection.selectedOptions,
     customInput: selection.customInput,
+    skipped: selection.skipped,
   };
 }
 

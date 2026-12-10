@@ -1,5 +1,6 @@
 export const OTHER_OPTION = "Other (type your own)";
 export const EXPLAIN_OPTION = "Explain this question";
+export const SKIP_OPTION = "Skip this question";
 export const RECOMMENDED_LABEL_SUFFIX = " (Recommended)";
 
 export interface AskOption {
@@ -18,6 +19,8 @@ export interface AskQuestion {
 export interface AskSelection {
   selectedOptions: string[];
   customInput?: string;
+  /** The user declined to answer this question. */
+  skipped?: boolean;
 }
 
 export interface QuestionResult {
@@ -27,6 +30,7 @@ export interface QuestionResult {
   multi: boolean;
   selectedOptions: string[];
   customInput?: string;
+  skipped?: boolean;
 }
 
 export type SelectionDisplayStyle = "session" | "review";
@@ -37,9 +41,12 @@ export type SelectionDisplayStyle = "session" | "review";
  * feeds the Submit review tab (`Other:` prefix, `(not answered)` for empty).
  */
 export function formatSelection(
-  result: Pick<AskSelection, "selectedOptions" | "customInput"> & { multi: boolean },
+  result: Pick<AskSelection, "selectedOptions" | "customInput" | "skipped"> & { multi: boolean },
   style: SelectionDisplayStyle,
 ): string {
+  // Skip is a decision, not an empty answer: it must not read as a cancellation.
+  if (result.skipped) return style === "session" ? "(skipped)" : "Skipped";
+
   const hasSelectedOptions = result.selectedOptions.length > 0;
   const hasCustomInput = Boolean(result.customInput);
 
@@ -112,6 +119,11 @@ export function buildSingleSelectionResult(
 /** The explain row sends no selection: its prompt is the whole answer. */
 export function buildExplainSelection(explainPrompt: string): AskSelection {
   return { selectedOptions: [], customInput: explainPrompt };
+}
+
+/** The skip row answers nothing and says so, so it never reads as a cancellation. */
+export function buildSkipSelection(): AskSelection {
+  return { selectedOptions: [], skipped: true };
 }
 
 export function buildMultiSelectionResult(

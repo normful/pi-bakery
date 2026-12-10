@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { EXPLAIN_OPTION, type AskQuestion } from "../src/ask-logic.js";
+import { EXPLAIN_OPTION, SKIP_OPTION, type AskQuestion } from "../src/ask-logic.js";
 import { DEFAULT_EXPLAIN_PROMPT } from "../src/ask-config.js";
 import { askSingleQuestionWithInlineNote } from "../src/ask-inline-ui.js";
 import { askQuestionsWithTabs, formatSelectionForSubmitReview } from "../src/ask-tabs-ui.js";
@@ -775,5 +775,132 @@ describe("explain row", () => {
       cancelled: false,
       selections: [{ selectedOptions: [], customInput: DEFAULT_EXPLAIN_PROMPT }],
     });
+  });
+});
+
+describe("skip row", () => {
+  /** Drive one picker and hand the keystrokes script the live component. */
+  function scriptedUi(script: (component: any) => void): ExtensionUIContext {
+    return {
+      custom: async (factory: any) => {
+        const tui = { requestRender() {} };
+        const theme = createFakeTheme();
+        let result: any;
+        const done = (value: any) => {
+          result = value;
+        };
+        const component = await factory(tui, theme, testKeybindings(), done);
+        script(component);
+        return result;
+      },
+    } as unknown as ExtensionUIContext;
+  }
+
+  it("skips a single-select question and takes no note", async () => {
+    let atSkipRow = "";
+
+    const ui = scriptedUi((component) => {
+      component.render(60);
+      // rows: A(0), B(1), Other(2), Explain(3), Skip(4)
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\t");
+      atSkipRow = component.render(60).join("\n");
+      component.handleInput("\r");
+    });
+
+    const result = await askSingleQuestionWithInlineNote(
+      ui,
+      singleQuestion({ id: "pick", question: "Pick", options: [{ label: "A" }, { label: "B" }] }),
+    );
+
+    expect(atSkipRow).toContain(SKIP_OPTION);
+    expect(atSkipRow).not.toContain("Typing note inline");
+    expect(result).toEqual({ selectedOptions: [], skipped: true });
+  });
+
+  it("counts a skip as settled and submits it from the review tab", async () => {
+    let review = "";
+
+    const ui = scriptedUi((component) => {
+      component.render(60);
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      review = component.render(60).join("\n");
+      component.handleInput("\r");
+    });
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "pick",
+        question: "Pick",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: false,
+        recommended: 0,
+      },
+    ]);
+
+    expect(review).toContain("Review answers");
+    expect(review).toContain("\u2298");
+    expect(review).not.toContain("Complete required answers");
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: [], skipped: true }],
+    });
+  });
+
+  it("clears ticked options when a multi-select question is skipped", async () => {
+    const ui = scriptedUi((component) => {
+      component.render(40);
+      component.handleInput("\r");
+      // 0 -> 4 is the skip row on a two-option question.
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      component.handleInput("\u001b[C");
+      component.handleInput("\r");
+    });
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "methods",
+        question: "Pick some",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: true,
+        recommended: 0,
+      },
+    ]);
+
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: [], skipped: true }],
+    });
+  });
+
+  it("treats an un-skipped question as unanswered again", async () => {
+    let submitScreen = "";
+
+    const ui = scriptedUi((component) => {
+      component.render(40);
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      component.handleInput("\r");
+      component.handleInput("\u001b[C");
+      submitScreen = component.render(40).join("\n");
+      component.handleInput("\u0003");
+    });
+
+    await askQuestionsWithTabs(ui, [
+      {
+        id: "methods",
+        question: "Pick some",
+        markdownCtx: "",
+        options: [{ label: "A" }, { label: "B" }],
+        multi: true,
+        recommended: 0,
+      },
+    ]);
+
+    expect(submitScreen).toContain("Complete required answers");
   });
 });

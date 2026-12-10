@@ -4,6 +4,8 @@ import {
   buildExplainSelection,
   buildMultiSelectionResult,
   buildSingleSelectionResult,
+  buildSkipSelection,
+  formatSelection,
   isRecommendedOption,
   recommendedDisplayLabel,
 } from "../src/ask-logic.js";
@@ -191,5 +193,19 @@ describe("buildWrappedOptionLabelWithInlineNote", () => {
     );
 
     expect(wrapped.join(" ")).toContain(`0123${renderCursorCell("4")}56789`);
+  });
+});
+
+describe("skip", () => {
+  it("answers nothing and marks the question skipped", () => {
+    expect(buildSkipSelection()).toEqual({ selectedOptions: [], skipped: true });
+  });
+
+  it("reads as a skip, never as a cancellation", () => {
+    const skipped = { selectedOptions: [], skipped: true, multi: false };
+    expect(formatSelection(skipped, "session")).toBe("(skipped)");
+    expect(formatSelection(skipped, "review")).toBe("Skipped");
+    expect(formatSelection({ selectedOptions: [], multi: false }, "session")).toBe("(cancelled)");
+    expect(formatSelection({ selectedOptions: [], multi: false }, "review")).toBe("(not answered)");
   });
 });

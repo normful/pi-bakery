@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Every question offers a `Skip this question` row. A skip is reported as declined, never as an assumed answer: the answers block reads `(skipped)` and one trailing sentence tells the model not to assume one. Skipping satisfies the Submit tab, a skipped multi-select question keeps no ticks, and the transcript row marks it `⊘`.
 - Every question offers an `Explain this question` row. Picking it returns a request for a first-principles explanation and a re-ask instead of an answer; answers already given to the other questions are kept.
 - `~/.pi/agent/pi-socrates.json` replaces that request with `explainPrompt`; a trusted project's `.pi/pi-socrates.json` overrides it per key.
 

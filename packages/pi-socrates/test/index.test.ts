@@ -893,3 +893,132 @@ describe("explain option", () => {
     expect(result.details?.results?.[1]?.selectedOptions).toEqual(["Redis"]);
   });
 });
+
+describe("skip option", () => {
+  it("reports a skipped question as declined, not as cancelled", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute("call-skip", singleQuestionParams(), undefined, undefined, {
+      mode: "tui",
+      hasUI: true,
+      ui: uiWithCustomQueue([{ cancelled: false, skipped: true }]),
+    } as any);
+
+    expect(getTextContent(result)).toBe(
+      "User answers:\nauth: (skipped)\n\nThe user declined to answer auth. Do not assume an answer; proceed without it.",
+    );
+    expect(result.details?.results?.[0]?.skipped).toBe(true);
+    expect(result.details?.results?.[0]?.selectedOptions).toEqual([]);
+  });
+
+  it("keeps the answers given and names every skipped question", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-skip-tabs",
+      {
+        questions: [
+          {
+            id: "auth",
+            question: "Which auth?",
+            markdownCtx: "",
+            options: [{ label: "JWT" }, { label: "Session" }],
+            multi: false,
+            recommended: 0,
+          },
+          {
+            id: "cache",
+            question: "Which cache?",
+            markdownCtx: "",
+            options: [{ label: "Redis" }, { label: "None" }],
+            multi: false,
+            recommended: 0,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([
+          {
+            cancelled: false,
+            selectedOptionIndexesByQuestion: [[], [1]],
+            noteByQuestionByOption: [
+              ["", "", ""],
+              ["", ""],
+            ],
+            skippedByQuestion: [true, false],
+          },
+        ]),
+      } as any,
+    );
+
+    expect(getTextContent(result)).toBe(
+      "User answers:\nauth: (skipped)\ncache: None\n\nThe user declined to answer auth. Do not assume an answer; proceed without it.",
+    );
+    expect(result.details?.results?.[0]?.skipped).toBe(true);
+    expect(result.details?.results?.[1]?.selectedOptions).toEqual(["None"]);
+  });
+
+  it("says them when more than one question was skipped", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-skip-two",
+      {
+        questions: [
+          {
+            id: "auth",
+            question: "Which auth?",
+            markdownCtx: "",
+            options: [{ label: "JWT" }],
+            multi: false,
+            recommended: 0,
+          },
+          {
+            id: "cache",
+            question: "Which cache?",
+            markdownCtx: "",
+            options: [{ label: "Redis" }],
+            multi: false,
+            recommended: 0,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([
+          {
+            cancelled: false,
+            selectedOptionIndexesByQuestion: [[], []],
+            noteByQuestionByOption: [
+              ["", "", ""],
+              ["", "", ""],
+            ],
+            skippedByQuestion: [true, true],
+          },
+        ]),
+      } as any,
+    );
+
+    expect(getTextContent(result)).toBe(
+      "User answers:\nauth: (skipped)\ncache: (skipped)\n\nThe user declined to answer auth, cache. Do not assume an answer; proceed without them.",
+    );
+  });
+
+  it("rejects a label the picker reserves for its skip row", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-reserved-skip",
+      singleQuestionParams({ options: [{ label: "Skip this question" }] }),
+      undefined,
+      undefined,
+      { mode: "tui", hasUI: true, ui: uiWithCustomQueue([]) } as any,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(getTextContent(result)).toContain("reserved by the picker");
+  });
+});

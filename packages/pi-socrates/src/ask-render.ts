@@ -72,7 +72,11 @@ export function renderAskResult(
   const results = result.details?.results ?? [];
   const lines = results.map((entry) => {
     const answered = entry.selectedOptions.length > 0 || Boolean(entry.customInput);
-    const marker = answered ? theme.fg("success", "✓") : theme.fg("muted", "○");
+    const marker = entry.skipped
+      ? theme.fg("muted", "⊘")
+      : answered
+        ? theme.fg("success", "✓")
+        : theme.fg("muted", "○");
     return ` ${marker} ${theme.fg("accent", entry.id)} ${theme.fg("text", formatSelection(entry, "session"))}`;
   });
   return shell(lines.join("\n"), theme, context);
