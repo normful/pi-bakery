@@ -108,6 +108,11 @@ function validateQuestions(questions: AskParams["questions"]): string[] {
         const opt = q.options[j];
         if (!opt || typeof opt.label !== "string" || opt.label.trim().length === 0) {
           errors.push(`${prefix}.options[${j}].label: must be a non-empty string`);
+        } else if (sanitizeForInlineDisplay(opt.label).trim().length === 0) {
+          // An invisible label would answer as `(cancelled)`, which reads as an abort.
+          errors.push(
+            `${prefix}.options[${j}].label: must render as text, not only control characters`,
+          );
         } else if (isReservedLabel(opt.label)) {
           // A model label that matches a row the picker adds would shadow it.
           errors.push(

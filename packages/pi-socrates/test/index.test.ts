@@ -1079,3 +1079,23 @@ describe("skip keeps the tool surface unchanged", () => {
     expect(result.details?.results?.[0]?.selectedOptions).toEqual([label]);
   });
 });
+
+describe("invisible labels", () => {
+  it("rejects a label that would render as nothing", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-invisible",
+      singleQuestionParams({ options: [{ label: "\u0000" }] }),
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([{ cancelled: false, selectedOption: "\u0000", note: "" }]),
+      } as any,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(getTextContent(result)).toContain("control characters");
+  });
+});
