@@ -3,8 +3,10 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import {
   EXPLAIN_OPTION,
   OTHER_OPTION,
+  SKIP_OPTION,
   buildExplainSelection,
   buildSingleSelectionResult,
+  buildSkipSelection,
   isRecommendedOption,
   type AskQuestion,
   type AskSelection,
@@ -29,6 +31,7 @@ interface InlineSelectionResult {
   cancelled: boolean;
   selectedOption?: string;
   note?: string;
+  skipped?: boolean;
 }
 
 export async function askSingleQuestionWithInlineNote(
@@ -37,8 +40,12 @@ export async function askSingleQuestionWithInlineNote(
   options: AskUiOptions = {},
 ): Promise<AskSelection> {
   const optionLabels = questionInput.options.map((option) => option.label);
-  const selectableOptionLabels = [...optionLabels, OTHER_OPTION, EXPLAIN_OPTION];
-  const explainOptionIndex = selectableOptionLabels.length - 1;
+  const selectableOptionLabels = [...optionLabels, OTHER_OPTION, EXPLAIN_OPTION, SKIP_OPTION];
+  const explainOptionIndex = selectableOptionLabels.length - 2;
+  const skipOptionIndex = selectableOptionLabels.length - 1;
+  // Explain and Skip act on the question; they are not answers and take no note.
+  const isActionRow = (optionIndex: number): boolean =>
+    optionIndex === explainOptionIndex || optionIndex === skipOptionIndex;
   const explainPrompt = options.explainPrompt ?? DEFAULT_EXPLAIN_PROMPT;
   const recommendedIndex = questionInput.recommended;
   const initialCursorIndex = clampOptionIndex(recommendedIndex, optionLabels.length);
@@ -144,7 +151,15 @@ export async function askSingleQuestionWithInlineNote(
             editingCursorIndex: activeEditingCursorIndex,
             styleFor: (isCursor) => ({
               marker: `${isCursor ? "●" : "○"} `,
-              color: isCursor ? "accent" : optionIndex === explainOptionIndex ? "dim" : "text",
+              // Explain asks for more rather than answering, and it carries its own
+              // hue so it never reads as the skip row beneath it.
+              color: isCursor
+                ? "accent"
+                : optionIndex === explainOptionIndex
+                  ? "syntaxVariable"
+                  : isActionRow(optionIndex)
+                    ? "dim"
+                    : "text",
             }),
           });
         }
@@ -161,12 +176,17 @@ export async function askSingleQuestionWithInlineNote(
         } else {
           const noteAction =
             getTrimmedNoteForOption(cursorOptionIndex).length > 0 ? "edit note" : "add note";
+          const confirmAction =
+            selectableOptionLabels[cursorOptionIndex] === SKIP_OPTION
+              ? "skip"
+              : selectableOptionLabels[cursorOptionIndex] === EXPLAIN_OPTION
+                ? "explain"
+                : "submit";
           const hints = [
             keyPairHint(askKeybindings, "tui.select.up", "tui.select.down", "move"),
-            keyActionHint(askKeybindings, "tui.select.confirm", "submit"),
+            keyActionHint(askKeybindings, "tui.select.confirm", confirmAction),
           ];
-          // The explain row is an action, not an answer: it takes no note.
-          if (selectableOptionLabels[cursorOptionIndex] !== EXPLAIN_OPTION) {
+          if (!isActionRow(cursorOptionIndex)) {
             hints.push(keyActionHint(askKeybindings, "socrates.note", noteAction));
           }
           hints.push(keyActionHint(askKeybindings, "socrates.cancel", "cancel"));
@@ -207,7 +227,7 @@ export async function askSingleQuestionWithInlineNote(
         }
 
         if (askKeybindings.matches(data, "socrates.note")) {
-          if (selectableOptionLabels[cursorOptionIndex] === EXPLAIN_OPTION) return;
+          if (isActionRow(cursorOptionIndex)) return;
           isNoteEditorOpen = true;
           loadCurrentNoteIntoEditor();
           rerender();
@@ -219,6 +239,11 @@ export async function askSingleQuestionWithInlineNote(
 
           if (selectedOptionLabel === EXPLAIN_OPTION) {
             submitCurrentSelection(EXPLAIN_OPTION, "");
+            return;
+          }
+
+          if (selectedOptionLabel === SKIP_OPTION) {
+            finish({ cancelled: false, skipped: true });
             return;
           }
 
@@ -250,7 +275,15 @@ export async function askSingleQuestionWithInlineNote(
     { blocked: options.blocked },
   );
 
-  if (result.cancelled || !result.selectedOption) {
+  if (result.cancelled) {
+    return { selectedOptions: [] };
+  }
+
+  if (result.skipped) {
+    return buildSkipSelection();
+  }
+
+  if (!result.selectedOption) {
     return { selectedOptions: [] };
   }
 

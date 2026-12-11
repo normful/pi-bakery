@@ -893,3 +893,209 @@ describe("explain option", () => {
     expect(result.details?.results?.[1]?.selectedOptions).toEqual(["Redis"]);
   });
 });
+
+describe("skip option", () => {
+  it("reports a skipped question as declined, not as cancelled", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute("call-skip", singleQuestionParams(), undefined, undefined, {
+      mode: "tui",
+      hasUI: true,
+      ui: uiWithCustomQueue([{ cancelled: false, skipped: true }]),
+    } as any);
+
+    expect(getTextContent(result)).toBe(
+      "User answers:\nauth: (skipped)\n\nThe user declined to answer auth. Do not assume an answer; proceed without it.",
+    );
+    expect(result.details?.results?.[0]?.skipped).toBe(true);
+    expect(result.details?.results?.[0]?.selectedOptions).toEqual([]);
+  });
+
+  it("keeps the answers given and names every skipped question", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-skip-tabs",
+      {
+        questions: [
+          {
+            id: "auth",
+            question: "Which auth?",
+            markdownCtx: "",
+            options: [{ label: "JWT" }, { label: "Session" }],
+            multi: false,
+            recommended: 0,
+          },
+          {
+            id: "cache",
+            question: "Which cache?",
+            markdownCtx: "",
+            options: [{ label: "Redis" }, { label: "None" }],
+            multi: false,
+            recommended: 0,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([
+          {
+            cancelled: false,
+            selectedOptionIndexesByQuestion: [[], [1]],
+            noteByQuestionByOption: [
+              ["", "", ""],
+              ["", ""],
+            ],
+            skippedByQuestion: [true, false],
+          },
+        ]),
+      } as any,
+    );
+
+    expect(getTextContent(result)).toBe(
+      "User answers:\nauth: (skipped)\ncache: None\n\nThe user declined to answer auth. Do not assume an answer; proceed without it.",
+    );
+    expect(result.details?.results?.[0]?.skipped).toBe(true);
+    expect(result.details?.results?.[1]?.selectedOptions).toEqual(["None"]);
+  });
+
+  it("says them when more than one question was skipped", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-skip-two",
+      {
+        questions: [
+          {
+            id: "auth",
+            question: "Which auth?",
+            markdownCtx: "",
+            options: [{ label: "JWT" }],
+            multi: false,
+            recommended: 0,
+          },
+          {
+            id: "cache",
+            question: "Which cache?",
+            markdownCtx: "",
+            options: [{ label: "Redis" }],
+            multi: false,
+            recommended: 0,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([
+          {
+            cancelled: false,
+            selectedOptionIndexesByQuestion: [[], []],
+            noteByQuestionByOption: [
+              ["", "", ""],
+              ["", "", ""],
+            ],
+            skippedByQuestion: [true, true],
+          },
+        ]),
+      } as any,
+    );
+
+    expect(getTextContent(result)).toBe(
+      "User answers:\nauth: (skipped)\ncache: (skipped)\n\nThe user declined to answer auth, cache. Do not assume an answer; proceed without them.",
+    );
+  });
+
+  it("rejects a label the picker reserves for its skip row", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-reserved-skip",
+      singleQuestionParams({ options: [{ label: "Skip this question" }] }),
+      undefined,
+      undefined,
+      { mode: "tui", hasUI: true, ui: uiWithCustomQueue([]) } as any,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(getTextContent(result)).toContain("reserved by the picker");
+  });
+});
+
+describe("skip keeps the tool surface unchanged", () => {
+  it("adds no schema field and no prompt guideline", () => {
+    const tool = createAskTool();
+    const questionProperties = (tool.parameters as any).properties.questions.items.properties;
+
+    expect(Object.keys(questionProperties).sort()).toEqual([
+      "id",
+      "markdownCtx",
+      "multi",
+      "options",
+      "question",
+      "recommended",
+    ]);
+    expect(tool.promptGuidelines).toHaveLength(1);
+  });
+
+  it("rejects a reserved label however the picker would render it", async () => {
+    for (const label of [
+      "Skip this question (Recommended)",
+      "  Skip this question  ",
+      "**Skip this question**",
+      "`Explain this question`",
+    ]) {
+      const tool = createAskTool();
+      const result = await tool.execute(
+        "call-reserved-rendered",
+        singleQuestionParams({ options: [{ label }] }),
+        undefined,
+        undefined,
+        { mode: "tui", hasUI: true, ui: uiWithCustomQueue([]) } as any,
+      );
+
+      expect(result.isError, label).toBe(true);
+      expect(getTextContent(result)).toContain("reserved by the picker");
+    }
+  });
+
+  it("still accepts an ordinary label that ends with the recommended suffix", async () => {
+    const tool = createAskTool();
+    const label = "Use JWT (Recommended)";
+    const result = await tool.execute(
+      "call-suffix-ok",
+      singleQuestionParams({ options: [{ label }] }),
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([{ cancelled: false, selectedOption: label, note: "" }]),
+      } as any,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result.details?.results?.[0]?.selectedOptions).toEqual([label]);
+  });
+});
+
+describe("invisible labels", () => {
+  it("rejects a label that would render as nothing", async () => {
+    const tool = createAskTool();
+    const result = await tool.execute(
+      "call-invisible",
+      singleQuestionParams({ options: [{ label: "\u0000" }] }),
+      undefined,
+      undefined,
+      {
+        mode: "tui",
+        hasUI: true,
+        ui: uiWithCustomQueue([{ cancelled: false, selectedOption: "\u0000", note: "" }]),
+      } as any,
+    );
+
+    expect(result.isError).toBe(true);
+    expect(getTextContent(result)).toContain("control characters");
+  });
+});

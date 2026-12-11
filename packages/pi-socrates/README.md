@@ -22,7 +22,7 @@ One question shows a quick picker. Multiple questions show tabs with a Submit ta
 
 Pi's suggestion is marked `★` and `(Recommended)`. Pick any option, or pick `Other` to type your own answer. Notes attach to any option.
 
-Every question also offers `Explain this question`, which sends a request for a first-principles explanation and a re-ask instead of an answer.
+Every question also offers `Explain this question`, which sends a request for a first-principles explanation and a re-ask instead of an answer, and `Skip this question`, which declines the question so Pi proceeds without assuming an answer. Submit accepts a skipped question.
 
 While the picker waits, terminals that implement [program status](https://www.superlogical.com/rex/docs/build/program-status) show Pi as blocked on the question.
 

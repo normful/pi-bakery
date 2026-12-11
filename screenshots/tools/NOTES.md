@@ -88,7 +88,9 @@ message; this seeds one instead of paying for a model call.
   it.
 - **`--system-prompt` in `background-bash.toml`** — asks for a one-sentence reply.
   The reply sits under the row, and every extra line of it pushes the row further
-  down the grid.
+  down the grid. The two socrates scenes pin the question and markdownCtx to one
+  line for the same reason: every extra line moves the picker's top border, and
+  the crop is a fixed cell rectangle.
 - **`--session-dir`** — the runs are throwaway; this keeps them out of the real
   session store.
 - **`size = "100x40"`** — at 30 rows the turn overflowed and the typed prompt
@@ -102,7 +104,7 @@ message; this seeds one instead of paying for a model call.
     file ../auto-suggest-skill.png ../background-bash.png ../parrot.png \
          ../socrates.png ../socrates-tabs.png
 
-Expect 1744x904, 2064x864, 2064x1264, 2264x824 and 2264x624. Traps:
+Expect 1744x904, 2064x864, 2064x1264, 2264x744 and 2264x624. Traps:
 
 - `--no-extensions` (and its short form `-ne`) looks like the clean way to keep
   startup warnings out of the transcript. It was tried for background-bash: the
@@ -115,11 +117,16 @@ Expect 1744x904, 2064x864, 2064x1264, 2264x824 and 2264x624. Traps:
   run produces no row. `-ne` is not the fix (above); uninstall the package, or
   point the scene at a copy of the agent dir whose `settings.json` and
   `settings-extensions.json` leave that one package out.
-- The socrates crop starts at the prompt row and runs to the statusline, so a
-  re-run whose picker is taller pushes the prompt row out of frame instead of
-  moving the crop. Check the frame before keeping it, and adjust `y`. The picker
-  only draws when the model picks one of the seeded items, so a run that asks
-  something else comes back without a picker at all.
+- The socrates crop runs from the `~/my-app` row above the picker's top border
+  down to the statusline. The picker is anchored to the statusline and grows
+  upward, so `y` follows that run's own question, markdownCtx and option-row
+  count: a one-line question and context with the six option rows (three answers,
+  Other, Explain, Skip) is 17 rows and `y = 23`, and one extra context line moves
+  `y` to 22. Both socrates scenes pin the question and context to one line in
+  `--system-prompt` for that reason; measure the frame before keeping it rather
+  than copying `y` from the previous run. The picker only draws when the model
+  picks one of the seeded items, so a run that asks something else comes back
+  without a picker at all.
 - The background-bash crop is anchored to the top of the grid, and two things move
   the transcript under it. The model's reasoning between the prompt and the row
   measured 1 to 5 lines; eight would push the stop command out of the frame. And

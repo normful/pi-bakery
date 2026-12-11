@@ -86,3 +86,48 @@ describe("socrates transcript rendering", () => {
     expect(failed).toContain("[toolErrorBg]");
   });
 });
+
+describe("skipped answers", () => {
+  it("marks a skipped question apart from an answer and a cancellation", () => {
+    const text = render(
+      renderAskResult(
+        {
+          content: [{ type: "text", text: "User answers" }],
+          details: {
+            results: [
+              {
+                id: "auth",
+                question: "Which auth?",
+                options: ["JWT"],
+                multi: false,
+                selectedOptions: ["JWT"],
+              },
+              {
+                id: "cache",
+                question: "Which cache?",
+                options: ["Redis"],
+                multi: false,
+                selectedOptions: [],
+                skipped: true,
+              },
+              {
+                id: "db",
+                question: "Which db?",
+                options: ["Postgres"],
+                multi: false,
+                selectedOptions: [],
+              },
+            ],
+          },
+        },
+        { isPartial: false, expanded: false },
+        theme,
+        baseContext,
+      ),
+    );
+
+    expect(text).toContain("\u2713 auth JWT");
+    expect(text).toContain("\u2298 cache (skipped)");
+    expect(text).toContain("\u25cb db (cancelled)");
+  });
+});

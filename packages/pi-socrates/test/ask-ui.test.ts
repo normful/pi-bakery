@@ -283,3 +283,47 @@ describe("askQuestionsWithTabs", () => {
     });
   });
 });
+
+describe("skip mapping", () => {
+  it("reviews a skip as its own outcome", () => {
+    expect(formatSelectionForSubmitReview({ selectedOptions: [], skipped: true }, false)).toBe(
+      "Skipped",
+    );
+  });
+
+  it("maps skipped questions from tab state", async () => {
+    const ui = uiWithCustomResult({
+      cancelled: false,
+      selectedOptionIndexesByQuestion: [[], [1]],
+      noteByQuestionByOption: [
+        ["", "", ""],
+        ["", ""],
+      ],
+      skippedByQuestion: [true, false],
+    });
+
+    const result = await askQuestionsWithTabs(ui, [
+      {
+        id: "auth",
+        question: "Which auth?",
+        markdownCtx: "",
+        options: [{ label: "JWT" }, { label: "Session" }],
+        multi: false,
+        recommended: 0,
+      },
+      {
+        id: "cache",
+        question: "Which cache?",
+        markdownCtx: "",
+        options: [{ label: "Redis" }, { label: "None" }],
+        multi: false,
+        recommended: 0,
+      },
+    ]);
+
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: [], skipped: true }, { selectedOptions: ["None"] }],
+    });
+  });
+});

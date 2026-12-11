@@ -34,7 +34,7 @@ command = [
   "--session-dir",
   "/private/tmp/shots/sessions",
   "--system-prompt",
-  "You are a concise coding assistant. Answer from the conversation; do not read files or run commands. Keep picker option labels short.",
+  "You are a concise coding assistant. Answer from the conversation; do not read files or run commands. Keep picker option labels short, the question to one line, and markdownCtx to one short line.",
 ]
 # home makes the statusline print `~/my-app` instead of the abbreviated /private/tmp path.
 home = "/private/tmp"
@@ -56,4 +56,10 @@ wait_text = "ctrl+c cancel"
 timeout = "240s"
 [[scene.step]]
 shot = "socrates"
-crop = { x = 0, y = 21, width = 110, height = 19 }
+# The picker is anchored to the statusline and grows upward, so y depends on how
+# many rows this run's question, markdownCtx and option list take — which is why
+# the system prompt pins both to one line, and why the crop is re-measured rather
+# than copied when the model ignores the pin. 17 rows frame `~/my-app` down to the
+# statusline for a one-line context and the six-row option list (three answers,
+# Other, Explain, Skip).
+crop = { x = 0, y = 23, width = 110, height = 17 }
