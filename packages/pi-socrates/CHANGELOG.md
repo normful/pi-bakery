@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Every question offers an `Explain this question` row. Picking it returns a request for a first-principles explanation and a re-ask instead of an answer; answers already given to the other questions are kept.
 - `~/.pi/agent/pi-socrates.json` replaces that request with `explainPrompt`; a trusted project's `.pi/pi-socrates.json` overrides it per key.
 
+### Changed
+
+- `Explain this question` draws in the theme's `syntaxVariable` colour in both pickers, so the two action rows no longer look identical; `Skip this question` stays dim, and the cursor still takes its usual accent.
+
 ### Fixed
 
 - An option labelled `Other (type your own)`, `Explain this question` or `Skip this question` is rejected with a clear message; such a label shadowed the picker's own row. The check compares the text the label would render as, so a padded, markdown-wrapped, or ` (Recommended)`-suffixed spelling is rejected too.

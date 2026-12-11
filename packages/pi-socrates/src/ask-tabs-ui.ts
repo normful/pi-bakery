@@ -453,7 +453,7 @@ export async function askQuestionsWithTabs(
                   : isSelected
                     ? "success"
                     : optionIndex === preparedQuestion.explainOptionIndex
-                      ? "dim"
+                      ? "syntaxVariable"
                       : "text",
               };
             },

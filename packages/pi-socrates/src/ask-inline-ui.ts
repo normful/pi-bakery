@@ -151,7 +151,15 @@ export async function askSingleQuestionWithInlineNote(
             editingCursorIndex: activeEditingCursorIndex,
             styleFor: (isCursor) => ({
               marker: `${isCursor ? "●" : "○"} `,
-              color: isCursor ? "accent" : isActionRow(optionIndex) ? "dim" : "text",
+              // Explain asks for more rather than answering, and it carries its own
+              // hue so it never reads as the skip row beneath it.
+              color: isCursor
+                ? "accent"
+                : optionIndex === explainOptionIndex
+                  ? "syntaxVariable"
+                  : isActionRow(optionIndex)
+                    ? "dim"
+                    : "text",
             }),
           });
         }

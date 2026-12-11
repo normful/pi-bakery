@@ -1048,3 +1048,102 @@ describe("note submit against an explain request", () => {
     });
   });
 });
+
+describe("action row colours", () => {
+  /** Keeps the colour token in the rendered line so the row's tone is assertable. */
+  function createRecordingTheme() {
+    return {
+      fg: (color: string, text: string) => `{${color}}${text}`,
+      bg: (_color: string, text: string) => text,
+      bold: (text: string) => text,
+      italic: (text: string) => text,
+      underline: (text: string) => text,
+      strikethrough: (text: string) => text,
+    };
+  }
+
+  function renderLines(factory: any, width = 60): string[] {
+    let captured: string[] = [];
+    const done = () => {};
+    const component = factory(
+      { requestRender() {} },
+      createRecordingTheme(),
+      testKeybindings(),
+      done,
+    );
+    captured = component.render(width);
+    return captured;
+  }
+
+  function lineFor(lines: string[], needle: string): string {
+    return lines.find((line) => line.includes(needle)) ?? "";
+  }
+
+  const question = {
+    id: "pick",
+    question: "Pick",
+    markdownCtx: "",
+    options: [{ label: "A" }, { label: "B" }],
+    multi: false,
+    recommended: 0,
+  };
+
+  it("gives Explain its own hue in the single-question picker", async () => {
+    let lines: string[] = [];
+    const ui = {
+      custom: async (factory: any) => {
+        lines = renderLines(factory);
+        return { cancelled: true };
+      },
+    } as unknown as ExtensionUIContext;
+
+    await askSingleQuestionWithInlineNote(ui, question);
+
+    expect(lineFor(lines, "Explain this question")).toContain("{syntaxVariable}");
+    expect(lineFor(lines, "Skip this question")).toContain("{dim}");
+    expect(lineFor(lines, "B")).toContain("{text}");
+    expect(lineFor(lines, "A")).toContain("{accent}");
+  });
+
+  it("gives Explain the same hue in the tabbed picker", async () => {
+    let lines: string[] = [];
+    const ui = {
+      custom: async (factory: any) => {
+        lines = renderLines(factory);
+        return {
+          cancelled: true,
+          selectedOptionIndexesByQuestion: [[]],
+          noteByQuestionByOption: [[]],
+        };
+      },
+    } as unknown as ExtensionUIContext;
+
+    await askQuestionsWithTabs(ui, [question]);
+
+    expect(lineFor(lines, "Explain this question")).toContain("{syntaxVariable}");
+    expect(lineFor(lines, "Skip this question")).toContain("{dim}");
+    expect(lineFor(lines, "B")).toContain("{text}");
+  });
+
+  it("keeps the cursor's accent when it sits on Explain", async () => {
+    let lines: string[] = [];
+    const ui = {
+      custom: async (factory: any) => {
+        const component = factory(
+          { requestRender() {} },
+          createRecordingTheme(),
+          testKeybindings(),
+          () => {},
+        );
+        // rows: A(0), B(1), Other(2), Explain(3)
+        for (let step = 0; step < 3; step++) component.handleInput("\u001b[B");
+        lines = component.render(60);
+        return { cancelled: true };
+      },
+    } as unknown as ExtensionUIContext;
+
+    await askSingleQuestionWithInlineNote(ui, question);
+
+    expect(lineFor(lines, "Explain this question")).toContain("{accent}");
+  });
+});
