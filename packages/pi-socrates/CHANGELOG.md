@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `Skip this question` and `Explain this question` settle the question and move to the next one in multi-select questions too, where before only a single-select question advanced. A settled row is terminal: pressing it again does nothing, and answering the question is the only way to replace it. Advancing lands on the next unanswered question, otherwise on the Submit tab, and a question settled as an explain request is coloured in the tab strip.
 - `Explain this question` draws in the theme's `syntaxVariable` colour in both pickers, so the two action rows no longer look identical; `Skip this question` stays dim, and the cursor still takes its usual accent.
 
 ### Fixed

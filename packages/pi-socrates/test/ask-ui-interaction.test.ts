@@ -29,6 +29,34 @@ function createFakeTheme() {
   };
 }
 
+function multiQuestion(over: Partial<AskQuestion> = {}): AskQuestion {
+  return {
+    id: "methods",
+    question: "Select all",
+    markdownCtx: "",
+    options: [{ label: "A" }, { label: "B" }],
+    multi: true,
+    recommended: 0,
+    ...over,
+  };
+}
+
+/** Drive one tabbed picker and hand the keystrokes script the live component. */
+function scriptedTabsUi(script: (component: any) => void): ExtensionUIContext {
+  return {
+    custom: async (factory: any) => {
+      const tui = { requestRender() {} };
+      let result: any;
+      const done = (value: any) => {
+        result = value;
+      };
+      const component = await factory(tui, createFakeTheme(), testKeybindings(), done);
+      script(component);
+      return result;
+    },
+  } as unknown as ExtensionUIContext;
+}
+
 const RICH_MARKDOWN = `# Heading
 
 A [link](https://example.com) and \`inline\` code with **bold** and *italic* and ~~strike~~ and <u>underline</u>.
@@ -692,44 +720,22 @@ describe("explain row", () => {
   });
 
   it("is exclusive of ticked options in a multi-select question", async () => {
-    const ui = {
-      custom: async (factory: any) => {
-        const tui = { requestRender() {} };
-        const theme = createFakeTheme();
-        let result: any;
-        const done = (value: any) => {
-          result = value;
-        };
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      // rows: A(0), B(1), Other(2), Explain(3), Skip(4)
+      component.handleInput("\r");
+      // Explain excludes the ticked option and settles the question, so it moves on ...
+      for (let step = 0; step < 3; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      // ... and coming back, ticking the option again clears the explain request.
+      component.handleInput("\u001b[D");
+      for (let step = 0; step < 3; step++) component.handleInput("\u001b[A");
+      component.handleInput("\r");
+      component.handleInput("\u001b[C");
+      component.handleInput("\r");
+    });
 
-        const component = await factory(tui, theme, testKeybindings(), done);
-        component.render(40);
-        component.handleInput("\r");
-        // Explain clears the ticked option ...
-        component.handleInput("\u001b[B");
-        component.handleInput("\u001b[B");
-        component.handleInput("\u001b[B");
-        component.handleInput("\r");
-        // ... and ticking the option again clears explain.
-        component.handleInput("\u001b[A");
-        component.handleInput("\u001b[A");
-        component.handleInput("\u001b[A");
-        component.handleInput("\r");
-        component.handleInput("\u001b[C");
-        component.handleInput("\r");
-        return result;
-      },
-    } as unknown as ExtensionUIContext;
-
-    const result = await askQuestionsWithTabs(ui, [
-      {
-        id: "methods",
-        question: "Pick some",
-        markdownCtx: "",
-        options: [{ label: "A" }, { label: "B" }],
-        multi: true,
-        recommended: 0,
-      },
-    ]);
+    const result = await askQuestionsWithTabs(ui, [multiQuestion()]);
 
     expect(result).toEqual({
       cancelled: false,
@@ -738,39 +744,19 @@ describe("explain row", () => {
   });
 
   it("submits a multi-select explain request with nothing selected", async () => {
-    const ui = {
-      custom: async (factory: any) => {
-        const tui = { requestRender() {} };
-        const theme = createFakeTheme();
-        let result: any;
-        const done = (value: any) => {
-          result = value;
-        };
+    let settledScreen = "";
 
-        const component = await factory(tui, theme, testKeybindings(), done);
-        component.render(40);
-        component.handleInput("\r");
-        component.handleInput("\u001b[B");
-        component.handleInput("\u001b[B");
-        component.handleInput("\u001b[B");
-        component.handleInput("\r");
-        component.handleInput("\u001b[C");
-        component.handleInput("\r");
-        return result;
-      },
-    } as unknown as ExtensionUIContext;
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      for (let step = 0; step < 3; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      settledScreen = component.render(40).join("\n");
+      component.handleInput("\r");
+    });
 
-    const result = await askQuestionsWithTabs(ui, [
-      {
-        id: "methods",
-        question: "Pick some",
-        markdownCtx: "",
-        options: [{ label: "A" }, { label: "B" }],
-        multi: true,
-        recommended: 0,
-      },
-    ]);
+    const result = await askQuestionsWithTabs(ui, [multiQuestion()]);
 
+    expect(settledScreen).toContain("Review answers");
     expect(result).toEqual({
       cancelled: false,
       selections: [{ selectedOptions: [], customInput: DEFAULT_EXPLAIN_PROMPT }],
@@ -850,58 +836,52 @@ describe("skip row", () => {
   });
 
   it("clears ticked options when a multi-select question is skipped", async () => {
-    const ui = scriptedUi((component) => {
+    let review = "";
+
+    const ui = scriptedTabsUi((component) => {
       component.render(40);
       component.handleInput("\r");
-      // 0 -> 4 is the skip row on a two-option question.
+      // 0 -> 4 is the skip row on a two-option question; it settles and moves on.
       for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
       component.handleInput("\r");
-      component.handleInput("\u001b[C");
+      review = component.render(40).join("\n");
       component.handleInput("\r");
     });
 
-    const result = await askQuestionsWithTabs(ui, [
-      {
-        id: "methods",
-        question: "Pick some",
-        markdownCtx: "",
-        options: [{ label: "A" }, { label: "B" }],
-        multi: true,
-        recommended: 0,
-      },
-    ]);
+    const result = await askQuestionsWithTabs(ui, [multiQuestion()]);
 
+    expect(review).toContain("Skipped");
     expect(result).toEqual({
       cancelled: false,
       selections: [{ selectedOptions: [], skipped: true }],
     });
   });
 
-  it("treats an un-skipped question as unanswered again", async () => {
-    let submitScreen = "";
+  it("keeps a skipped question settled when the row is pressed again", async () => {
+    let afterRepeat = "";
+    let review = "";
 
-    const ui = scriptedUi((component) => {
+    const ui = scriptedTabsUi((component) => {
       component.render(40);
       for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
       component.handleInput("\r");
+      // Back on the question, a second press on the settled row does nothing.
+      component.handleInput("\u001b[D");
       component.handleInput("\r");
+      afterRepeat = component.render(40).join("\n");
       component.handleInput("\u001b[C");
-      submitScreen = component.render(40).join("\n");
-      component.handleInput("\u0003");
+      review = component.render(40).join("\n");
+      component.handleInput("\r");
     });
 
-    await askQuestionsWithTabs(ui, [
-      {
-        id: "methods",
-        question: "Pick some",
-        markdownCtx: "",
-        options: [{ label: "A" }, { label: "B" }],
-        multi: true,
-        recommended: 0,
-      },
-    ]);
+    const result = await askQuestionsWithTabs(ui, [multiQuestion()]);
 
-    expect(submitScreen).toContain("Complete required answers");
+    expect(afterRepeat).not.toContain("Review answers");
+    expect(review).toContain("Skipped");
+    expect(result).toEqual({
+      cancelled: false,
+      selections: [{ selectedOptions: [], skipped: true }],
+    });
   });
 });
 
@@ -923,54 +903,45 @@ describe("skip against a committed answer", () => {
   }
 
   it("lets a ticked option replace a skip", async () => {
-    const ui = scriptedUi((component) => {
-      component.render(40);
-      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
-      component.handleInput("\r");
-      for (let step = 0; step < 4; step++) component.handleInput("\u001b[A");
-      component.handleInput("\r");
-      component.handleInput("\u001b[C");
-      component.handleInput("\r");
-    });
-
-    const result = await askQuestionsWithTabs(ui, [
-      {
-        id: "methods",
-        question: "Pick some",
-        markdownCtx: "",
-        options: [{ label: "A" }, { label: "B" }],
-        multi: true,
-        recommended: 0,
-      },
-    ]);
-    expect(result).toEqual({ cancelled: false, selections: [{ selectedOptions: ["A"] }] });
-  });
-
-  it("keeps the skip when an empty note commits nothing", async () => {
     let review = "";
 
-    const ui = scriptedUi((component) => {
+    const ui = scriptedTabsUi((component) => {
       component.render(40);
       for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
       component.handleInput("\r");
-      for (let step = 0; step < 3; step++) component.handleInput("\u001b[A");
-      component.handleInput("\t");
+      component.handleInput("\u001b[D");
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[A");
       component.handleInput("\r");
       component.handleInput("\u001b[C");
       review = component.render(40).join("\n");
       component.handleInput("\r");
     });
 
-    const result = await askQuestionsWithTabs(ui, [
-      {
-        id: "methods",
-        question: "Pick some",
-        markdownCtx: "",
-        options: [{ label: "A" }, { label: "B" }],
-        multi: true,
-        recommended: 0,
-      },
-    ]);
+    const result = await askQuestionsWithTabs(ui, [multiQuestion()]);
+
+    expect(review).not.toContain("Skipped");
+    expect(result).toEqual({ cancelled: false, selections: [{ selectedOptions: ["A"] }] });
+  });
+
+  it("keeps the skip when an empty note commits nothing", async () => {
+    let review = "";
+
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      component.handleInput("\u001b[D");
+      for (let step = 0; step < 3; step++) component.handleInput("\u001b[A");
+      component.handleInput("\t");
+      // An empty note commits nothing, so the skip stands.
+      component.handleInput("\r");
+      component.handleInput("\u001b[C");
+      review = component.render(40).join("\n");
+      component.handleInput("\r");
+    });
+
+    const result = await askQuestionsWithTabs(ui, [multiQuestion()]);
+
     expect(review).toContain("Skipped");
     expect(review).not.toContain("Complete required answers");
     expect(result).toEqual({
@@ -1005,40 +976,22 @@ describe("note submit against an explain request", () => {
   it("lets a noted option replace the explain request", async () => {
     let review = "";
 
-    const ui = {
-      custom: async (factory: any) => {
-        const tui = { requestRender() {} };
-        const theme = createFakeTheme();
-        let result: any;
-        const done = (value: any) => {
-          result = value;
-        };
-        const component = await factory(tui, theme, testKeybindings(), done);
-        component.render(40);
-        // rows: A(0), B(1), Other(2), Explain(3), Skip(4)
-        for (let step = 0; step < 3; step++) component.handleInput("\u001b[B");
-        component.handleInput("\r");
-        for (let step = 0; step < 3; step++) component.handleInput("\u001b[A");
-        component.handleInput("\t");
-        for (const char of "memo") component.handleInput(char);
-        component.handleInput("\r");
-        component.handleInput("\u001b[C");
-        review = component.render(40).join("\n");
-        component.handleInput("\r");
-        return result;
-      },
-    } as unknown as ExtensionUIContext;
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      // rows: A(0), B(1), Other(2), Explain(3), Skip(4)
+      for (let step = 0; step < 3; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      component.handleInput("\u001b[D");
+      for (let step = 0; step < 3; step++) component.handleInput("\u001b[A");
+      component.handleInput("\t");
+      for (const char of "memo") component.handleInput(char);
+      component.handleInput("\r");
+      component.handleInput("\u001b[C");
+      review = component.render(40).join("\n");
+      component.handleInput("\r");
+    });
 
-    const result = await askQuestionsWithTabs(ui, [
-      {
-        id: "methods",
-        question: "Pick some",
-        markdownCtx: "",
-        options: [{ label: "A" }, { label: "B" }],
-        multi: true,
-        recommended: 0,
-      },
-    ]);
+    const result = await askQuestionsWithTabs(ui, [multiQuestion()]);
 
     expect(review).toContain("A - memo");
     expect(review).not.toContain("asked for an explanation");
@@ -1046,6 +999,110 @@ describe("note submit against an explain request", () => {
       cancelled: false,
       selections: [{ selectedOptions: ["A - memo"] }],
     });
+  });
+});
+
+describe("advance after settling a question", () => {
+  it("lands on the next unanswered question, not on Submit", async () => {
+    let afterSkip = "";
+
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      afterSkip = component.render(40).join("\n");
+      component.handleInput("\u0003");
+    });
+
+    await askQuestionsWithTabs(ui, [
+      multiQuestion({ id: "first", question: "First question" }),
+      multiQuestion({ id: "second", question: "Second question" }),
+    ]);
+
+    expect(afterSkip).toContain("Second question");
+    expect(afterSkip).not.toContain("Review answers");
+  });
+
+  it("lands on Submit when nothing ahead is unanswered", async () => {
+    let afterSecondAnswer = "";
+
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      // Answer the second question first: it is the last tab, so Submit follows.
+      component.handleInput("\u001b[C");
+      component.handleInput("\r");
+      // Back to the first question and answer it; the settled second is skipped over.
+      component.handleInput("\u001b[D");
+      component.handleInput("\u001b[D");
+      component.handleInput("\r");
+      afterSecondAnswer = component.render(40).join("\n");
+      component.handleInput("\u0003");
+    });
+
+    await askQuestionsWithTabs(ui, [
+      singleQuestion({ id: "first", question: "First question" }),
+      singleQuestion({ id: "second", question: "Second question" }),
+    ]);
+
+    expect(afterSecondAnswer).toContain("Review answers");
+  });
+
+  it("keeps the cursor on a multi-select question when an option is ticked", async () => {
+    let afterTick = "";
+
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      component.handleInput("\r");
+      afterTick = component.render(40).join("\n");
+      component.handleInput("\u0003");
+    });
+
+    await askQuestionsWithTabs(ui, [multiQuestion()]);
+
+    expect(afterTick).toContain("Select all");
+    expect(afterTick).not.toContain("Review answers");
+  });
+
+  it("keeps the cursor on a multi-select question when a note commits", async () => {
+    let afterNote = "";
+
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      component.handleInput("\r");
+      component.handleInput("\t");
+      for (const char of "memo") component.handleInput(char);
+      component.handleInput("\r");
+      afterNote = component.render(40).join("\n");
+      component.handleInput("\u0003");
+    });
+
+    await askQuestionsWithTabs(ui, [multiQuestion()]);
+
+    expect(afterNote).toContain("Select all");
+    expect(afterNote).not.toContain("Review answers");
+  });
+
+  it("still advances a single-select question from the skip row", async () => {
+    let afterSkip = "";
+
+    const ui = scriptedTabsUi((component) => {
+      component.render(40);
+      for (let step = 0; step < 4; step++) component.handleInput("\u001b[B");
+      component.handleInput("\r");
+      afterSkip = component.render(40).join("\n");
+      component.handleInput("\u0003");
+    });
+
+    await askQuestionsWithTabs(ui, [
+      singleQuestion({
+        id: "first",
+        question: "First question",
+        options: [{ label: "A" }, { label: "B" }],
+      }),
+      singleQuestion({ id: "second", question: "Second question" }),
+    ]);
+
+    expect(afterSkip).toContain("Second question");
   });
 });
 
@@ -1145,5 +1202,31 @@ describe("action row colours", () => {
     await askSingleQuestionWithInlineNote(ui, question);
 
     expect(lineFor(lines, "Explain this question")).toContain("{accent}");
+  });
+
+  it("draws an explain-settled tab in the Explain row's hue", async () => {
+    let lines: string[] = [];
+    const ui = {
+      custom: async (factory: any) => {
+        const component = factory(
+          { requestRender() {} },
+          createRecordingTheme(),
+          testKeybindings(),
+          () => {},
+        );
+        // rows: A(0), B(1), Other(2), Explain(3), Skip(4)
+        for (let step = 0; step < 3; step++) component.handleInput("\u001b[B");
+        component.handleInput("\r");
+        // Settling moves to Submit, where the question's own tab is not the active one.
+        lines = component.render(60);
+        return { cancelled: true };
+      },
+    } as unknown as ExtensionUIContext;
+
+    await askQuestionsWithTabs(ui, [multiQuestion()]);
+
+    const tabLine = lineFor(lines, " methods ");
+    expect(tabLine).toContain("■");
+    expect(tabLine).toContain("{syntaxVariable}");
   });
 });

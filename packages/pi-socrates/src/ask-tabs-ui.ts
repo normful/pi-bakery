@@ -241,8 +241,25 @@ export async function askQuestionsWithTabs(
         rerender();
       };
 
-      const advanceToNextTabOrSubmit = () => {
-        activeTabIndex = Math.min(submitTabIndex, activeTabIndex + 1);
+      /**
+       * Land on the next question that still needs an answer, otherwise on the
+       * review tab. Skip and Explain settle a question, so the cursor has to
+       * move; a tick or a note only adds to an answer and never calls this.
+       */
+      const advanceToNextUnsettledQuestion = () => {
+        for (let index = activeTabIndex + 1; index < preparedQuestions.length; index++) {
+          const preparedQuestion = preparedQuestions[index] as PreparedQuestion;
+          const isSettled = isQuestionSelectionValid(
+            preparedQuestion,
+            selectedOptionIndexesByQuestion[index] as number[],
+            noteByQuestionByOption[index] as string[],
+            skippedByQuestion[index] === true,
+          );
+          if (isSettled) continue;
+          activeTabIndex = index;
+          return;
+        }
+        activeTabIndex = submitTabIndex;
       };
 
       noteEditor.onChange = (value) => {
@@ -291,7 +308,7 @@ export async function askQuestionsWithTabs(
         selectedOptionIndexesByQuestion[questionIndex] = [optionIndex];
         skippedByQuestion[questionIndex] = false;
         isNoteEditorOpen = false;
-        advanceToNextTabOrSubmit();
+        advanceToNextUnsettledQuestion();
         rerender();
       };
 
@@ -307,13 +324,26 @@ export async function askQuestionsWithTabs(
             noteByQuestionByOption[questionIndex],
             isQuestionSkipped,
           );
+          // Explain settles the question too, but it asked for more rather than
+          // answering, so its tab borrows that row's hue instead of the answering one.
+          const isQuestionExplained =
+            !isQuestionSkipped &&
+            (selectedOptionIndexesByQuestion[questionIndex] as number[]).includes(
+              preparedQuestion.explainOptionIndex,
+            );
           // A skipped question is settled, but it is not answered: say so at a glance.
           const statusIcon = isQuestionSkipped ? "⊘" : isQuestionValid ? "■" : "□";
           const tabLabel = ` ${statusIcon} ${preparedQuestion.tabLabel} `;
           const styledTabLabel = isActiveTab
             ? theme.bg("selectedBg", theme.fg("text", tabLabel))
             : theme.fg(
-                isQuestionSkipped ? "muted" : isQuestionValid ? "success" : "syntaxFunction",
+                isQuestionSkipped
+                  ? "muted"
+                  : isQuestionExplained
+                    ? "syntaxVariable"
+                    : isQuestionValid
+                      ? "success"
+                      : "syntaxFunction",
                 tabLabel,
               );
           tabParts.push(`${styledTabLabel} `);
@@ -605,33 +635,40 @@ export async function askQuestionsWithTabs(
         if (askKeybindings.matches(data, "tui.select.confirm")) {
           const cursorOptionIndex = cursorOptionIndexByQuestion[questionIndex] as number;
 
+          // Skip and Explain act on the question rather than answering it, so
+          // they settle it and move on in both modes. A settled row is terminal:
+          // answering the question is the only way back.
           if (cursorOptionIndex === preparedQuestion.skipOptionIndex) {
-            const nowSkipped = !skippedByQuestion[questionIndex];
-            skippedByQuestion[questionIndex] = nowSkipped;
-            if (nowSkipped) {
-              // Skip is exclusive: a skipped question carries no ticks.
-              selectedOptionIndexesByQuestion[questionIndex] = [];
-              if (!preparedQuestion.multi) advanceToNextTabOrSubmit();
-            }
+            if (skippedByQuestion[questionIndex] === true) return;
+            skippedByQuestion[questionIndex] = true;
+            // Skip is exclusive: a skipped question carries no ticks.
+            selectedOptionIndexesByQuestion[questionIndex] = [];
+            advanceToNextUnsettledQuestion();
             rerender();
             return;
           }
 
+          if (cursorOptionIndex === preparedQuestion.explainOptionIndex) {
+            if (
+              (selectedOptionIndexesByQuestion[questionIndex] as number[]).includes(
+                cursorOptionIndex,
+              )
+            ) {
+              return;
+            }
+            // Explain is exclusive of ticks and settles the whole question.
+            selectedOptionIndexesByQuestion[questionIndex] = [cursorOptionIndex];
+            skippedByQuestion[questionIndex] = false;
+            advanceToNextUnsettledQuestion();
+            rerender();
+            return;
+          }
+
+          // Answering the question, so it is no longer skipped.
           skippedByQuestion[questionIndex] = false;
 
           if (preparedQuestion.multi) {
-            const currentlySelected = selectedOptionIndexesByQuestion[questionIndex];
-            if (cursorOptionIndex === preparedQuestion.explainOptionIndex) {
-              // Explain excludes ticked options: it toggles the whole answer.
-              selectedOptionIndexesByQuestion[questionIndex] = currentlySelected.includes(
-                cursorOptionIndex,
-              )
-                ? []
-                : [cursorOptionIndex];
-              skippedByQuestion[questionIndex] = false;
-              rerender();
-              return;
-            }
+            const currentlySelected = selectedOptionIndexesByQuestion[questionIndex] as number[];
             if (currentlySelected.includes(cursorOptionIndex)) {
               selectedOptionIndexesByQuestion[questionIndex] = removeIndexFromSelection(
                 currentlySelected,
@@ -644,9 +681,7 @@ export async function askQuestionsWithTabs(
               );
             }
 
-            // A ticked option answers the question, so it is no longer a skip.
-            skippedByQuestion[questionIndex] = false;
-
+            // A tick only adds to the answer, so the cursor stays put.
             if (
               cursorOptionIndex === preparedQuestion.otherOptionIndex &&
               (selectedOptionIndexesByQuestion[questionIndex] as number[]).includes(
@@ -672,8 +707,7 @@ export async function askQuestionsWithTabs(
             return;
           }
 
-          skippedByQuestion[questionIndex] = false;
-          advanceToNextTabOrSubmit();
+          advanceToNextUnsettledQuestion();
           rerender();
         }
       };
