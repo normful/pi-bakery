@@ -45,9 +45,16 @@ export function renderAskCall(
 ): Component {
   const count = args.questions?.length ?? 0;
   const firstQuestion = args.questions?.[0]?.question ?? "";
+  // The host renders this row while the call's arguments are still streaming, so
+  // `questions` is partial: a count or a title here would assert what is not yet
+  // known. Undefined means the host did not say, and the settled row is right.
+  const forming = context.argsComplete === false;
   let text = theme.fg("toolTitle", theme.bold("socrates"));
-  text += theme.fg("muted", ` ${count} ${count === 1 ? "question" : "questions"}`);
-  if (firstQuestion) {
+  text += theme.fg(
+    "muted",
+    forming ? " question forming..." : ` ${count} ${count === 1 ? "question" : "questions"}`,
+  );
+  if (firstQuestion && !forming) {
     text += `\n${theme.fg("dim", toBlockedStatusText(firstQuestion, 96))}`;
   }
   return shell(text, theme, context);

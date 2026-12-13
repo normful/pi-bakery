@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The transcript row no longer claims `0 questions` while the model is still forming the call: until the arguments arrive it reads `socrates question forming...` and shows no question title, so neither the count nor the title can flash a value the call does not have.
 - An option labelled `Other (type your own)`, `Explain this question` or `Skip this question` is rejected with a clear message; such a label shadowed the picker's own row. The check compares the text the label would render as, so a padded, markdown-wrapped, or ` (Recommended)`-suffixed spelling is rejected too.
 
 ## [1.0.0] - 2026-12-08
