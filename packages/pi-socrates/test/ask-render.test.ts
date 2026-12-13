@@ -87,6 +87,31 @@ describe("socrates transcript rendering", () => {
     expect(lines.every((line) => line.startsWith("[toolSuccessBg]   "))).toBe(true);
   });
 
+  it("reuses the row the host handed back instead of rebuilding it", () => {
+    const args = { questions: [{ question: "Which auth?" }] };
+    const first = renderAskCall(args, theme, baseContext);
+    const second = renderAskCall(args, theme, {
+      ...baseContext,
+      isPartial: true,
+      lastComponent: first,
+    });
+
+    expect(second).toBe(first);
+    expect(render(second)).toContain("[toolPendingBg]");
+  });
+
+  it("updates the text of a reused row", () => {
+    const first = renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, baseContext);
+    const second = renderAskCall(
+      { questions: [{ question: "Which auth?" }, { question: "Which cache?" }] },
+      theme,
+      { ...baseContext, lastComponent: first },
+    );
+
+    expect(render(second)).toContain("2 questions");
+    expect(render(second)).toContain("Which auth?");
+  });
+
   it("marks answered, cancelled and failed results", () => {
     const answered = render(
       renderAskResult(result(), { isPartial: false, expanded: false }, theme, baseContext),

@@ -23,19 +23,44 @@ interface AskRenderContext {
   isPartial: boolean;
   /** False while the host is still streaming the call's arguments. */
   argsComplete?: boolean;
+  /** The component this slot returned last render; reused rather than rebuilt. */
+  lastComponent?: Component;
   isError: boolean;
 }
 
-/** The tool row owns its background in self-shell mode. */
+/** The self-shell row: one `Box` carrying one `Text`, kept across renders. */
+interface AskRow extends Box {
+  label?: Text;
+  pad?: number;
+}
+
+/**
+ * The tool row owns its background in self-shell mode.
+ *
+ * Reuses the component the host hands back rather than allocating a `Box` and a
+ * `Text` on every frame: the slot's `lastComponent` is stable across renders, and
+ * `setBgFn` re-samples its output instead of zapping the row's line cache.
+ */
 function shell(text: string, theme: Theme, context: AskRenderContext): Component {
   const tone = context.isPartial
     ? "toolPendingBg"
     : context.isError
       ? "toolErrorBg"
       : "toolSuccessBg";
-  const box = new Box(context.outputPad, 0, (line: string) => theme.bg(tone, line));
-  box.addChild(new Text(text, 0, 0));
-  return box;
+  const row: AskRow =
+    (context.lastComponent as AskRow | undefined) ?? new Box(context.outputPad, 0);
+  if (row.pad !== context.outputPad) {
+    row.setPaddingX(context.outputPad);
+    row.pad = context.outputPad;
+  }
+  row.setBgFn((line: string) => theme.bg(tone, line));
+  if (row.label) {
+    row.label.setText(text);
+  } else {
+    row.label = new Text(text, 0, 0);
+    row.addChild(row.label);
+  }
+  return row;
 }
 
 export function renderAskCall(
