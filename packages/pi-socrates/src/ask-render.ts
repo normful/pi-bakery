@@ -21,6 +21,8 @@ interface AskRenderCallArgs {
 interface AskRenderContext {
   outputPad: number;
   isPartial: boolean;
+  /** False while the host is still streaming the call's arguments. */
+  argsComplete?: boolean;
   isError: boolean;
 }
 

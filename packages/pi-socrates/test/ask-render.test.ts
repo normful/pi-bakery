@@ -54,6 +54,28 @@ describe("socrates transcript rendering", () => {
     expect(text).toContain("Which auth?");
   });
 
+  it("says the question is forming while the call's arguments still stream", () => {
+    const text = render(
+      renderAskCall({}, theme, { ...baseContext, isPartial: true, argsComplete: false }),
+    );
+
+    expect(text).toContain("socrates question forming...");
+    expect(text).not.toContain("0 questions");
+  });
+
+  it("withholds the first question until the call's arguments are complete", () => {
+    const text = render(
+      renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, {
+        ...baseContext,
+        isPartial: true,
+        argsComplete: false,
+      }),
+    );
+
+    expect(text).toContain("socrates question forming...");
+    expect(text).not.toContain("Which auth?");
+  });
+
   it("applies the output pad itself in self-shell mode", () => {
     const text = render(
       renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, {
