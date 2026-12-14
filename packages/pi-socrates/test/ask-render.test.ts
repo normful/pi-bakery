@@ -54,6 +54,28 @@ describe("socrates transcript rendering", () => {
     expect(text).toContain("Which auth?");
   });
 
+  it("says the question is forming while the call's arguments still stream", () => {
+    const text = render(
+      renderAskCall({}, theme, { ...baseContext, isPartial: true, argsComplete: false }),
+    );
+
+    expect(text).toContain("socrates question forming...");
+    expect(text).not.toContain("0 questions");
+  });
+
+  it("withholds the first question until the call's arguments are complete", () => {
+    const text = render(
+      renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, {
+        ...baseContext,
+        isPartial: true,
+        argsComplete: false,
+      }),
+    );
+
+    expect(text).toContain("socrates question forming...");
+    expect(text).not.toContain("Which auth?");
+  });
+
   it("applies the output pad itself in self-shell mode", () => {
     const text = render(
       renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, {
@@ -63,6 +85,31 @@ describe("socrates transcript rendering", () => {
     );
     const lines = text.split("\n").filter((line) => line.length > 0);
     expect(lines.every((line) => line.startsWith("[toolSuccessBg]   "))).toBe(true);
+  });
+
+  it("reuses the row the host handed back instead of rebuilding it", () => {
+    const args = { questions: [{ question: "Which auth?" }] };
+    const first = renderAskCall(args, theme, baseContext);
+    const second = renderAskCall(args, theme, {
+      ...baseContext,
+      isPartial: true,
+      lastComponent: first,
+    });
+
+    expect(second).toBe(first);
+    expect(render(second)).toContain("[toolPendingBg]");
+  });
+
+  it("updates the text of a reused row", () => {
+    const first = renderAskCall({ questions: [{ question: "Which auth?" }] }, theme, baseContext);
+    const second = renderAskCall(
+      { questions: [{ question: "Which auth?" }, { question: "Which cache?" }] },
+      theme,
+      { ...baseContext, lastComponent: first },
+    );
+
+    expect(render(second)).toContain("2 questions");
+    expect(render(second)).toContain("Which auth?");
   });
 
   it("marks answered, cancelled and failed results", () => {
