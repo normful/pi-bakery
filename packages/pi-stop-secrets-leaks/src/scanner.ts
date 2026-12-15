@@ -163,6 +163,10 @@ function runProcess(
       resolveProm({ stdout, stderr, code });
     });
 
+    // betterleaks can exit or close stdin before reading it all; without a listener
+    // the resulting EPIPE is an uncaught exception that kills the host (pi).
+    proc.stdin?.on("error", () => {});
+
     if (typeof options.stdin === "string") {
       try {
         proc.stdin?.write(options.stdin);

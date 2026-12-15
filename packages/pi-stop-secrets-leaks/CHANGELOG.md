@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Pi no longer exits with an uncaught `EPIPE` when betterleaks exits or closes stdin before reading a whole tool result ([#73](https://github.com/normful/pi-bakery/issues/73)). Thanks to [@akshatagarwl](https://github.com/akshatagarwl).
+
 ## [0.3.0] - 2026-10-01
 
 ### Added
