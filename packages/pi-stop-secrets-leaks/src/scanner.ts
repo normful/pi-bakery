@@ -118,7 +118,6 @@ interface ProcessResult {
   code: number | null;
 }
 
-/** True when the error only means the child closed its stdin before the write finished. */
 export function isBrokenPipeError(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | undefined)?.code === "EPIPE";
 }
@@ -168,11 +167,6 @@ function runProcess(
       resolveProm({ stdout, stderr, code });
     });
 
-    // betterleaks can exit or close stdin before reading it all (crash, rejected
-    // flags, missing path). A Writable with no 'error' listener turns that EPIPE
-    // into an uncaught exception that kills the host (pi). EPIPE is expected:
-    // the child's exit code and report from `close` decide the scan outcome.
-    // Any other stdin error rejects the scan.
     proc.stdin?.on("error", (err: NodeJS.ErrnoException) => {
       if (isBrokenPipeError(err)) return;
       clearTimeout(timer);

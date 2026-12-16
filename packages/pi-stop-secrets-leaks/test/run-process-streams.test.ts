@@ -151,7 +151,7 @@ echo '[{"RuleID":"after-stderr"}]'`);
   });
 
   it("times out a hung betterleaks and survives the pending stdin write", async () => {
-    configureScanTimeout(1); // subprocess timeout = 3s
+    configureScanTimeout(1);
     stub("exec sleep 10");
     await expect(runBetterleaks(["stdin"], { stdin: "x".repeat(1 << 20) })).rejects.toThrow(
       /betterleaks timed out after 3000ms/,
