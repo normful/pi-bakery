@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   configureScanTimeout,
-  isBrokenPipeError,
+  isClosedStdinError,
   runBetterleaks,
   scanText,
 } from "../src/scanner.js";
@@ -56,6 +56,9 @@ printf '[{"RuleID":"size","Description":"%s"}]' "$n"`);
     expect(raw).toEqual([{ RuleID: "size", Description: String(input.length) }]);
   });
 
+  // A child that stops reading stdin closes the pipe. POSIX reports EPIPE,
+  // Windows reports EOF, and Unix sockets can report ECONNRESET; the exit code
+  // and report on close still decide the scan outcome.
   it("ignores EPIPE when betterleaks closes stdin before reading a small payload", async () => {
     stub("exec 0<&-\necho '[]'");
     await expect(runBetterleaks(["stdin"], { stdin: "small output" })).resolves.toEqual([]);
@@ -125,11 +128,20 @@ echo '[{"RuleID":"after-stderr"}]'`);
     await expect(runBetterleaks(["dir", "."])).resolves.toEqual([{ RuleID: "after-stderr" }]);
   }, 10_000);
 
-  it("classifies only EPIPE as an expected stdin error", () => {
-    expect(isBrokenPipeError({ code: "EPIPE" })).toBe(true);
-    expect(isBrokenPipeError({ code: "ECONNRESET" })).toBe(false);
-    expect(isBrokenPipeError(new Error("other"))).toBe(false);
-    expect(isBrokenPipeError(undefined)).toBe(false);
+  // Same reader-gone condition across platforms: EPIPE (POSIX), EOF (Windows
+  // ERROR_BROKEN_PIPE), ECONNRESET (Unix socket closed with data unread).
+  it("classifies closed-stdin pipe errors as expected", () => {
+    expect(isClosedStdinError({ code: "EPIPE" })).toBe(true);
+    expect(isClosedStdinError({ code: "EOF" })).toBe(true);
+    expect(isClosedStdinError({ code: "ECONNRESET" })).toBe(true);
+  });
+
+  // Unexpected stdin failures may mean input was not delivered; reject them.
+  it("does not classify other stdin errors as expected", () => {
+    expect(isClosedStdinError({ code: "EIO" })).toBe(false);
+    expect(isClosedStdinError({ code: "ERR_STREAM_DESTROYED" })).toBe(false);
+    expect(isClosedStdinError(new Error("other"))).toBe(false);
+    expect(isClosedStdinError(undefined)).toBe(false);
   });
 
   it("rejects when the betterleaks binary cannot be spawned", async () => {

@@ -118,8 +118,11 @@ interface ProcessResult {
   code: number | null;
 }
 
-export function isBrokenPipeError(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | undefined)?.code === "EPIPE";
+const CLOSED_STDIN_CODES = new Set(["EPIPE", "EOF", "ECONNRESET"]);
+
+export function isClosedStdinError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" && CLOSED_STDIN_CODES.has(code);
 }
 
 function runProcess(
@@ -168,7 +171,7 @@ function runProcess(
     });
 
     proc.stdin?.on("error", (err: NodeJS.ErrnoException) => {
-      if (isBrokenPipeError(err)) return;
+      if (isClosedStdinError(err)) return;
       clearTimeout(timer);
       if (!timedOut) reject(err);
     });
