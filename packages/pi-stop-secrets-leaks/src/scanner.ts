@@ -175,12 +175,22 @@ function runProcess(
   });
 }
 
+function scanFailure(args: string[], result: ProcessResult, detail: string): Error {
+  const exit = result.code === null ? "killed by signal" : `exit code ${result.code}`;
+  const firstErrLine = result.stderr.trim().split("\n")[0]?.trim();
+  const command = ["betterleaks", ...args].join(" ");
+  return new Error(`${command} failed (${exit}): ${firstErrLine || detail}`);
+}
+
 /**
  * Run betterleaks with the given args and parse stdout as JSON findings.
- * Returns [] when:
- *  - exit code is 0 or 1 (both are "OK"; 0 = no leaks, 1 = leaks found)
- *  - stdout is empty / unparseable
- *  - non-zero non-one exit (caller is told but we don't throw)
+ * Returns [] only when the scan itself succeeded: exit 0 with no findings,
+ * or exit 1 with a report that parses to an empty array.
+ * Throws when the scan failed:
+ *  - exit code is neither 0 (no leaks) nor 1 (leaks found)
+ *  - exit 1 with empty stdout (e.g. fatal error with no report)
+ *  - stdout is not a JSON array (except "null", treated as no findings)
+ * Callers must fail closed when this throws.
  *
  * The `--redact=100` invariant lives in FINDING_SCAN_ARGS. Callers using
  * `runBetterleaks` directly for non-finding commands (e.g. `version`) are
@@ -192,18 +202,25 @@ export async function runBetterleaks(
 ): Promise<BetterleaksRawFinding[]> {
   const result = await runProcess("betterleaks", [...args, ...buildScanArgs()], options);
   if (result.code !== 0 && result.code !== 1) {
-    return [];
+    throw scanFailure(args, result, "unexpected exit code");
   }
   const trimmed = result.stdout.trim();
-  if (!trimmed) return [];
+  if (!trimmed) {
+    // Exit 0 is betterleaks saying "no leaks found". Exit 1 without a report
+    // is a failed scan (e.g. "FTL stat <path>: no such file or directory").
+    if (result.code === 1) throw scanFailure(args, result, "no report produced");
+    return [];
+  }
   if (trimmed === "null") return [];
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
   } catch {
-    return [];
+    throw scanFailure(args, result, "report is not valid JSON");
   }
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed)) {
+    throw scanFailure(args, result, "report is not a JSON array");
+  }
   return parsed as BetterleaksRawFinding[];
 }
 

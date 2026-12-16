@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Tool result text is now withheld with a warning when a betterleaks scan fails, instead of reaching the model unredacted ([#75](https://github.com/normful/pi-bakery/issues/75)).
+
 ## [0.3.0] - 2026-10-01
 
 ### Added

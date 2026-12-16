@@ -32,6 +32,19 @@ import type { BetterleaksFinding } from "./types.js";
 
 type ContentBlock = TextContent | ImageContent;
 
+/** Replaces tool-result text when a betterleaks scan fails (fail closed). */
+const WITHHELD_TEXT = "stop-secrets-leaks: output withheld; secret scan failed";
+
+function notifyScanFailure(ctx: ExtensionContext, err: unknown, withheld: boolean): void {
+  const reason = err instanceof Error ? err.message : String(err);
+  const suffix = withheld ? "; tool output withheld" : "";
+  try {
+    ctx.ui.notify(`stop-secrets-leaks: secret scan failed${suffix} — ${reason}`, "warning");
+  } catch {
+    /* no-op in non-interactive modes */
+  }
+}
+
 export type StopSecretsDeps = {
   isBetterleaksAvailable: () => Promise<boolean>;
   scanFiles: (cwd: string, targets?: string[]) => Promise<BetterleaksFinding[]>;
@@ -129,45 +142,78 @@ export function createStopSecretsLeaks(deps: StopSecretsDeps) {
         if (p) cache.invalidate(resolve(ctx.cwd, p));
       }
 
+      let failed = false;
+      let scanError: unknown;
+
       // Read-like tools reactively scan the file if cache is stale.
       if (isReadLikeTool(toolName)) {
         const p = extractPathFromInput(event.input);
         if (p) {
           const abs = resolve(ctx.cwd, p);
           if (!cache.isFresh(abs)) {
-            await cache.withLock(abs, async () => {
-              if (cache.isFresh(abs)) return;
-              const findings = await deps.scanFiles(ctx.cwd, [abs]);
-              cache.set(abs, findings);
-              registry.addFindings(findings);
-            });
+            try {
+              await cache.withLock(abs, async () => {
+                if (cache.isFresh(abs)) return;
+                const findings = await deps.scanFiles(ctx.cwd, [abs]);
+                cache.set(abs, findings);
+                registry.addFindings(findings);
+              });
+            } catch (err) {
+              failed = true;
+              scanError = err;
+            }
           }
         }
       }
 
       // Redact text content blocks.
-      if (!shouldRedactTool(toolName)) return undefined;
       const content = event.content as ContentBlock[] | undefined;
-      if (!Array.isArray(content)) return undefined;
+      if (!Array.isArray(content) || !shouldRedactTool(toolName)) {
+        if (failed) notifyScanFailure(ctx, scanError, false);
+        return undefined;
+      }
+
+      let next: ContentBlock[] = content;
       let changed = false;
-      const next: ContentBlock[] = [];
-      for (const block of content) {
-        if (block.type !== "text" || !shouldBother(block.text)) {
-          next.push(block);
-          continue;
-        }
-        const findings = await deps.scanText(block.text, ctx.signal);
-        const { text, hits } = redactByFindings(block.text, findings, () =>
-          registry.nextPlaceholder(),
-        );
-        if (hits > 0) {
-          changed = true;
-          stats.redactedHits += hits;
-          next.push({ ...block, text });
-        } else {
-          next.push(block);
+
+      if (!failed) {
+        try {
+          next = [];
+          for (const block of content) {
+            if (block.type !== "text" || !shouldBother(block.text)) {
+              next.push(block);
+              continue;
+            }
+            const findings = await deps.scanText(block.text, ctx.signal);
+            const { text, hits } = redactByFindings(block.text, findings, () =>
+              registry.nextPlaceholder(),
+            );
+            if (hits > 0) {
+              changed = true;
+              stats.redactedHits += hits;
+              next.push({ ...block, text });
+            } else {
+              next.push(block);
+            }
+          }
+        } catch (err) {
+          failed = true;
+          scanError = err;
         }
       }
+
+      if (failed) {
+        // Fail closed: withhold every text block and keep non-text blocks as-is.
+        // Returning `content` without `structuredContent` drops it in Pi, same
+        // as the redacted path below.
+        notifyScanFailure(ctx, scanError, true);
+        return {
+          content: content.map((block) =>
+            block.type === "text" ? { ...block, text: WITHHELD_TEXT } : block,
+          ),
+        };
+      }
+
       if (changed) {
         // Append footer to the last text block to signal redaction occurred
         const lastText = next[next.length - 1];
