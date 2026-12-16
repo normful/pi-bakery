@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Tool result text is now withheld with a warning when a betterleaks scan fails, instead of reaching the model unredacted ([#75](https://github.com/normful/pi-bakery/issues/75)).
 - Pi no longer exits with an uncaught `EPIPE` when betterleaks exits or closes stdin before reading a whole tool result; unexpected stdin errors now reject the scan ([#73](https://github.com/normful/pi-bakery/issues/73)). Thanks to [@akshatagarwl](https://github.com/akshatagarwl).
 
 ## [0.3.0] - 2026-10-01

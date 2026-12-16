@@ -13,7 +13,8 @@ and redacts them by position before they reach the LLM.
 
 Secret values are never stored or logged. All betterleaks invocations use
 `--redact=100`; only metadata (positions, rule IDs, fingerprints) is kept.
-Redacted spans are replaced with opaque `«🔒 $S_NN»` placeholders.
+Redacted spans are replaced with opaque `«🔒 $S_NN»` placeholders. When a scan
+fails, the tool result text is withheld and a warning is shown.
 
 ## Installation
 
