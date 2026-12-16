@@ -118,6 +118,13 @@ interface ProcessResult {
   code: number | null;
 }
 
+const CLOSED_STDIN_CODES = new Set(["EPIPE", "EOF", "ECONNRESET"]);
+
+export function isClosedStdinError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" && CLOSED_STDIN_CODES.has(code);
+}
+
 function runProcess(
   cmd: string,
   args: string[],
@@ -161,6 +168,12 @@ function runProcess(
       clearTimeout(timer);
       if (timedOut) return; // already rejected
       resolveProm({ stdout, stderr, code });
+    });
+
+    proc.stdin?.on("error", (err: NodeJS.ErrnoException) => {
+      if (isClosedStdinError(err)) return;
+      clearTimeout(timer);
+      if (!timedOut) reject(err);
     });
 
     if (typeof options.stdin === "string") {
