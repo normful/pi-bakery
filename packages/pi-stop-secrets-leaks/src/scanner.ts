@@ -118,6 +118,11 @@ interface ProcessResult {
   code: number | null;
 }
 
+/** True when the error only means the child closed its stdin before the write finished. */
+export function isBrokenPipeError(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException | undefined)?.code === "EPIPE";
+}
+
 function runProcess(
   cmd: string,
   args: string[],
@@ -169,7 +174,7 @@ function runProcess(
     // the child's exit code and report from `close` decide the scan outcome.
     // Any other stdin error rejects the scan.
     proc.stdin?.on("error", (err: NodeJS.ErrnoException) => {
-      if (err.code === "EPIPE") return;
+      if (isBrokenPipeError(err)) return;
       clearTimeout(timer);
       if (!timedOut) reject(err);
     });
