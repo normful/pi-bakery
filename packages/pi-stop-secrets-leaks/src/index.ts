@@ -32,7 +32,6 @@ import type { BetterleaksFinding } from "./types.js";
 
 type ContentBlock = TextContent | ImageContent;
 
-/** Replaces tool-result text when a betterleaks scan fails (fail closed). */
 const WITHHELD_TEXT = "stop-secrets-leaks: output withheld; secret scan failed";
 
 function notifyScanFailure(ctx: ExtensionContext, err: unknown, withheld: boolean): void {
@@ -203,9 +202,6 @@ export function createStopSecretsLeaks(deps: StopSecretsDeps) {
       }
 
       if (failed) {
-        // Fail closed: withhold every text block and keep non-text blocks as-is.
-        // Returning `content` without `structuredContent` drops it in Pi, same
-        // as the redacted path below.
         notifyScanFailure(ctx, scanError, true);
         return {
           content: content.map((block) =>
