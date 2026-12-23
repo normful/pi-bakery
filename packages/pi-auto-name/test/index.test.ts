@@ -170,7 +170,12 @@ describe("/rename command", () => {
     expect(titles).toEqual([]);
     expect(cwd).toBe("/project");
     expect(pi).toBe(h.pi);
-    expect(mocks.buildContext).toHaveBeenLastCalledWith(h.ctx, cfg, undefined);
+    expect(mocks.buildContext).toHaveBeenLastCalledWith(
+      h.ctx,
+      cfg,
+      undefined,
+      expect.any(Function),
+    );
     expect(h.pi.setSessionName).toHaveBeenCalledTimes(3);
     expect(h.pi.appendEntry).toHaveBeenCalledWith(
       "pi-auto-name",

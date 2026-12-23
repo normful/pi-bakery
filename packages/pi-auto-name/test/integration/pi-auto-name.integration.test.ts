@@ -16,6 +16,17 @@ afterEach(() => {
 });
 
 describe("integration: trigger semantics (Group A)", () => {
+  it("waits for the assistant reply to an audio-only prompt on a text-only model", async () => {
+    const h = await createHarness({ config: { initialRenameTrigger: "first-input" } });
+    harnesses.push(h);
+    h.faux.setResponses([
+      mainResponse("Fixed the OAuth callback"),
+      fauxWindowSession("OAuth fix", "Fix the OAuth callback"),
+    ]);
+    await h.session.prompt("[audio:0123456789abcdef0123456789abcdef]");
+    expect(h.sessionManager.getSessionName()).toBe("Fix the OAuth callback");
+  });
+
   it("first-input: prompt sets session name via real input+LLM", async () => {
     const h = await createHarness({ config: { initialRenameTrigger: "first-input" } });
     harnesses.push(h);

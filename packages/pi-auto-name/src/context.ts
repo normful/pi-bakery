@@ -1,6 +1,7 @@
 // context.ts — conversation context assembly (3 depths).
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Config } from "./config.js";
+import { withoutAudio } from "./audio.js";
 
 export interface NamingContext {
   firstUserMessage: string; // first user message text
@@ -42,10 +43,6 @@ export function truncateNamingMessage(text: string): string {
   return `${text.slice(0, NAMING_MESSAGE_HEAD_CHARS)}\n\n${NAMING_MESSAGE_TRUNCATED_MARKER}\n\n${text.slice(-NAMING_MESSAGE_TAIL_CHARS)}`;
 }
 
-function userMessageText(message: { role?: string; content?: unknown }): string {
-  return truncateNamingMessage(extractText(message.content).trim());
-}
-
 /** Text of the first assistant message with content (topic-project context). */
 function getFirstAssistantMessage(entries: readonly SessionEntry[]): string | undefined {
   for (const entry of entries) {
@@ -67,13 +64,25 @@ function getFirstAssistantMessage(entries: readonly SessionEntry[]): string | un
  */
 function getUserMessageContext(
   entries: readonly SessionEntry[],
+  userText: (text: string) => string,
   currentInput?: string,
 ): { firstUserMessage: string; recentUserMessages: string[] } | undefined {
   const userMessages: { index: number; text: string }[] = [];
+  let audioTurn: number | undefined;
   for (const [index, entry] of entries.entries()) {
-    if (entry.type !== "message" || entry.message.role !== "user") continue;
-    const text = userMessageText(entry.message);
-    if (text) userMessages.push({ index, text });
+    if (entry.type !== "message") continue;
+    if (entry.message.role === "user") {
+      const raw = extractText(entry.message.content).trim();
+      const text = userText(raw);
+      audioTurn = raw && !text ? index : undefined;
+      if (text) userMessages.push({ index, text: truncateNamingMessage(text) });
+    } else if (audioTurn !== undefined && entry.message.role === "assistant") {
+      // Keep the last text reply in this turn, not an earlier progress update.
+      const reply = withoutAudio(extractText(entry.message.content));
+      if (!reply) continue;
+      if (userMessages.at(-1)?.index === audioTurn) userMessages.pop();
+      userMessages.push({ index: audioTurn, text: truncateNamingMessage(reply) });
+    }
   }
   const cleanInput = currentInput?.trim();
   if (cleanInput)
@@ -99,7 +108,10 @@ const FULL_CONVERSATION_OMITTED = "[Earlier conversation omitted]";
  * (the opening usually carries the session's core intent, so dropping it —
  * as a tail-only slice does — defeats the feature precisely when long).
  */
-function buildConversationText(entries: readonly SessionEntry[]): string {
+function buildConversationText(
+  entries: readonly SessionEntry[],
+  userText: (text: string) => string,
+): string {
   const sections: string[] = [];
   for (const entry of entries) {
     if (entry.type !== "message") continue;
@@ -112,7 +124,7 @@ function buildConversationText(entries: readonly SessionEntry[]): string {
       continue;
     }
     if (message.role === "user") {
-      const text = extractText(message.content).trim();
+      const text = userText(extractText(message.content).trim());
       if (text) sections.push(`User: ${text}`);
       continue;
     }
@@ -157,20 +169,29 @@ export function buildContext(
   ctx: ExtensionContext,
   cfg: Config,
   currentInput?: string,
+  supportsAudio: () => boolean = () => false,
 ): NamingContext | undefined {
   // Compaction-aware view: pre-compaction summarized entries are excluded so
   // "full-conversation" depth does not include stale or duplicated conversation.
   const entries = ctx.sessionManager.buildContextEntries();
-  const cleanInput = currentInput?.trim() || undefined;
+  let audioSupported: boolean | undefined;
+  const userText = (text: string) => {
+    const plain = withoutAudio(text);
+    if (plain === text) return text;
+    audioSupported ??= supportsAudio();
+    return audioSupported ? text : plain;
+  };
+  const cleanInput = userText(currentInput?.trim() ?? "") || undefined;
+  if (currentInput?.trim() && !cleanInput) return undefined;
+  const firstCtx = getUserMessageContext(entries, userText, cleanInput);
 
   if (cfg.namingContextDepth === "full-conversation") {
-    const base = buildConversationText(entries);
+    const base = buildConversationText(entries, userText);
     const fullText = cleanInput
       ? base
         ? `${base}\n\nUser: ${cleanInput}`
         : `User: ${cleanInput}`
       : base;
-    const firstCtx = getUserMessageContext(entries, cleanInput);
     if (!firstCtx && !fullText) return undefined;
     return {
       firstUserMessage: firstCtx?.firstUserMessage ?? "",
@@ -180,7 +201,6 @@ export function buildContext(
     };
   }
 
-  const firstCtx = getUserMessageContext(entries, cleanInput);
   if (!firstCtx) return undefined;
   return {
     firstUserMessage: firstCtx.firstUserMessage,
