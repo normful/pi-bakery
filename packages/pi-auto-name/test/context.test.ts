@@ -16,6 +16,29 @@ function cfg(depth: Config["namingContextDepth"]): Config {
 }
 
 describe("extractText behavior through buildContext", () => {
+  const clip = "[audio:0123456789abcdef0123456789abcdef]";
+
+  it("preserves native clips for providers that expand them", () => {
+    const config = cfg("full-conversation");
+    expect(buildContext(mkCtx([]), config, clip, () => true)?.firstUserMessage).toBe(clip);
+    const ctx = mkCtx([msg("user", [{ type: "text", text: clip }])]);
+    expect(buildContext(ctx, config, undefined, () => true)?.fullText).toBe("User: " + clip);
+  });
+
+  it("uses the last reply to each audio-only turn and keeps captions without clip IDs", () => {
+    const ctx = mkCtx([
+      msg("user", clip + clip),
+      msg("assistant", "Checking"),
+      msg("assistant", "Fixed OAuth redirects"),
+      msg("user", clip + " Add tests"),
+      msg("assistant", "Added tests"),
+    ]);
+    const out = buildContext(ctx, cfg("full-conversation"), "Review " + clip);
+    expect(out?.firstUserMessage).toBe("Fixed OAuth redirects");
+    expect(out?.recentUserMessages).toEqual(["Add tests", "Review"]);
+    expect(out?.fullText).not.toContain(clip);
+  });
+
   it("reads string user content", async () => {
     const ctx = mkCtx([msg("user", "Hello there")]);
     const out = await buildContext(ctx, cfg("first-user-message"));

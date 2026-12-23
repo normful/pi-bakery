@@ -488,7 +488,9 @@ describe("generateNames", () => {
     const result = await generateNames(
       mkCtx({}, complete),
       mkConfig({ namingStyle: "slug" }),
-      mkContext({ recentUserMessages: ["Fix the OAuth callback"] }),
+      mkContext({
+        recentUserMessages: ["Fix the OAuth callback [audio:0123456789abcdef0123456789abcdef]"],
+      }),
       [],
       "/p",
       { exec: vi.fn() } as any,

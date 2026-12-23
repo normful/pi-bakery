@@ -1,11 +1,13 @@
 // index.ts — entry point: event wiring + orchestration.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Config } from "./config.js";
+import { withoutAudio } from "./audio.js";
 import { createState, restoreProvenance, type RenameState } from "./state.js";
 import { canReplace, handleSessionInfoChanged, reconcileProvenanceOnStart } from "./ownership.js";
 import { buildContext, type NamingContext } from "./context.js";
 import {
   generateNames,
+  resolveModel,
   UI_RENAME_TIMEOUT_MS,
   type GenerateFailureReason,
   type GenerateNamesResult,
@@ -154,12 +156,23 @@ export default function (pi: ExtensionAPI): void {
     // seed on the very first turn.
     let context: NamingContext | undefined;
     try {
-      context = buildContext(ctx, c, options?.currentInput);
+      context = buildContext(ctx, c, options?.currentInput, () => {
+        let supported = false;
+        pi.events.emit("pi-codex-provider:native-audio:v1", {
+          model: resolveModel(ctx.modelRegistry, ctx.model, c),
+          accept: () => {
+            supported = true;
+          },
+        });
+        return supported;
+      });
     } catch (error) {
       debug("renameOnce: buildContext failed", String(error));
       return "Could not read the conversation for naming.";
     }
     if (!context) {
+      if (options?.currentInput && !withoutAudio(options.currentInput))
+        state.awaitingAudioReply = true;
       debug("renameOnce: no naming context available");
       return "No conversation is available to name yet.";
     }
@@ -427,7 +440,7 @@ export default function (pi: ExtensionAPI): void {
     }
     debug("input: triggering rename", {
       hasUI: ctx.hasUI,
-      text: text.slice(0, 80),
+      text: withoutAudio(text).slice(0, 80),
     });
     // With a UI present, never block the user's turn on the naming LLM call:
     // prepare synchronously (fresh ctx) and defer only the LLM + apply with a
@@ -465,7 +478,11 @@ export default function (pi: ExtensionAPI): void {
     // agent run has fully settled, so the naming context is stable. With a UI,
     // defer the naming request so the next user turn is not blocked; headless
     // callers keep the awaited behavior.
-    if (c.initialRenameTrigger === "first-agent-settled" && !state.done) {
+    if (
+      (c.initialRenameTrigger === "first-agent-settled" || state.awaitingAudioReply) &&
+      !state.done
+    ) {
+      state.awaitingAudioReply = false;
       debug("agent_settled: triggering initial rename", { hasUI: ctx.hasUI });
       if (ctx.hasUI) {
         renameOnceDeferred(ctx, { timeoutMs: UI_RENAME_TIMEOUT_MS });

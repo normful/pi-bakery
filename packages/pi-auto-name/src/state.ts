@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 export const ENTRY_TYPE = "pi-auto-name";
 
 export interface RenameState {
+  awaitingAudioReply?: boolean; // text-only naming model needs the agent's reply
   done: boolean; // initial rename completed or skipped
   inflight: boolean; // generation in progress
   lastAutoName: string | undefined; // last STORED session name set by this extension (echo suppression)

@@ -10,6 +10,7 @@ import type {
 import type { ExtensionAPI, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type { Config } from "./config.js";
 import type { NamingContext } from "./context.js";
+import { withoutAudio } from "./audio.js";
 import { buildLocale, fill, normalizeLanguageTag, type LocaleStrings } from "./i18n.js";
 import {
   ISO_FALLBACK_RE,
@@ -750,7 +751,7 @@ export async function generateNames(
   }
   debug("generateNames: start", {
     style,
-    seed: seed.slice(0, 80),
+    seed: withoutAudio(seed).slice(0, 80),
   });
 
   const anchor = await resolveNamingAnchor(pi.exec, cwd);
@@ -787,10 +788,11 @@ export async function generateNames(
 
   // Last-message fallback: sanitize the latest user message into both names.
   const isExplicit = cfg.windowNameMaxLength !== undefined;
-  const fallbackWindow = sanitizeWindowName(style, seed, windowNameBudget(cfg), cwd, {
+  const fallbackText = withoutAudio(seed);
+  const fallbackWindow = sanitizeWindowName(style, fallbackText, windowNameBudget(cfg), cwd, {
     isExplicit,
   });
-  const fallbackSession = sanitizeSessionName(style, seed, sessionNameBudget(cfg));
+  const fallbackSession = sanitizeSessionName(style, fallbackText, sessionNameBudget(cfg));
   if (fallbackWindow && fallbackSession) {
     debug("generateNames: last-message fallback", {
       fallbackWindow,

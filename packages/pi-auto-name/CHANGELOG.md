@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Name sessions from pi-live-voice clips when the naming provider supports native audio. Text-only models use the accompanying text or, for audio-only requests, the assistant's reply once the turn settles.
+
 ## [2.1.0] - 2026-10-19
 
 ### Added
